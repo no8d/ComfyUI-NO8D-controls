@@ -1,0 +1,201 @@
+{
+  "1": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "choose-input.png"
+    }
+  },
+  "2": {
+    "class_type": "NO8DRefTileSplit",
+    "inputs": {
+      "image": [
+        "1",
+        0
+      ],
+      "output_long_edge": 3072,
+      "tile_size": 3072,
+      "seed": 833914818116436
+    }
+  },
+  "7": {
+    "class_type": "NO8DRefTilePrepare",
+    "inputs": {
+      "tile": [
+        "2",
+        0
+      ],
+      "vision_size": "1024"
+    }
+  },
+  "3": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "minimax_h3_image_pruned_w4a8.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "5": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "type": "minimax",
+      "device": "default"
+    }
+  },
+  "6": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "minimax_h3_image_vae_fp16.safetensors"
+    }
+  },
+  "8": {
+    "class_type": "MiniMaxH3ImageConditioning",
+    "inputs": {
+      "clip": [
+        "5",
+        0
+      ],
+      "prompt": "保持构图与颜色不变，将图像高清还原为惊人的8K画质。",
+      "width": [
+        "7",
+        1
+      ],
+      "height": [
+        "7",
+        2
+      ],
+      "images.image_0": [
+        "7",
+        0
+      ]
+    }
+  },
+  "9": {
+    "class_type": "VAEEncode",
+    "inputs": {
+      "pixels": [
+        "7",
+        0
+      ],
+      "vae": [
+        "6",
+        0
+      ]
+    }
+  },
+  "10": {
+    "class_type": "NO8DRefTileAttach",
+    "inputs": {
+      "positive": [
+        "8",
+        0
+      ],
+      "reference_latent": [
+        "9",
+        0
+      ]
+    }
+  },
+  "11": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {
+      "conditioning": [
+        "10",
+        0
+      ]
+    }
+  },
+  "12": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "3",
+        0
+      ],
+      "seed": [
+        "2",
+        2
+      ],
+      "steps": 6,
+      "cfg": 1.0,
+      "sampler_name": "lcm",
+      "scheduler": "simple",
+      "positive": [
+        "10",
+        0
+      ],
+      "negative": [
+        "11",
+        0
+      ],
+      "latent_image": [
+        "8",
+        1
+      ],
+      "denoise": 1.0
+    }
+  },
+  "13": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "12",
+        0
+      ],
+      "vae": [
+        "6",
+        0
+      ]
+    }
+  },
+  "14": {
+    "class_type": "NO8DRefTileAlign",
+    "inputs": {
+      "generated": [
+        "13",
+        0
+      ],
+      "reference": [
+        "2",
+        0
+      ]
+    }
+  },
+  "15": {
+    "class_type": "NO8DRefTileColorMatch",
+    "inputs": {
+      "image": [
+        "14",
+        0
+      ],
+      "reference": [
+        "2",
+        0
+      ],
+      "method": "none"
+    }
+  },
+  "16": {
+    "class_type": "NO8DRefTileStitch",
+    "inputs": {
+      "tiles": [
+        "15",
+        0
+      ],
+      "plan": [
+        "2",
+        1
+      ]
+    }
+  },
+  "17": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "16",
+        0
+      ],
+      "filename_prefix": "NO8D/H3-Reference-Matched"
+    }
+  }
+}

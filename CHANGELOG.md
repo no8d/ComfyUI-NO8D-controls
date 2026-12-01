@@ -4,6 +4,14 @@ All notable changes to ComfyUI-NO8D-controls will be documented in this file.
 
 The project follows [Semantic Versioning](https://semver.org/).
 
+## [1.6.0] - 2026-12-01
+
+### Added
+
+- Added six reference-matched tiled upscale nodes: `NO8D-Ref Tile Split`, `Prepare`, `Attach`, `Align`, `Color Match` and `Stitch`, which split an image into tiles, redraw each tile against a reference image, then align, colour-match and feather the tiles back into one image.
+- The split node accepts a batch of images and emits one plan, seed list and reference image per source image; the stitch node consumes them per image.
+- Added Chinese and English titles, descriptions, widget labels and socket labels for the six nodes.
+
 ## [1.5.0] - 2026-10-15
 
 ### Added
