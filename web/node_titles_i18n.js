@@ -2,6 +2,12 @@ import { app } from "../../scripts/app.js";
 import { no8dLocale, t } from "./no8d_i18n.js";
 
 const NODE_TITLE_KEYS = {
+    NO8DRefTileSplit: "refTileSplitTitle",
+    NO8DRefTilePrepare: "refTilePrepareTitle",
+    NO8DRefTileAttach: "refTileAttachTitle",
+    NO8DRefTileAlign: "refTileAlignTitle",
+    NO8DRefTileColorMatch: "refTileColorMatchTitle",
+    NO8DRefTileStitch: "refTileStitchTitle",
     NO8DLoraStack: "sliderStackTitle",
     NO8DGenerate: "generateTitle",
     NO8DRemoveKrea2ReferenceLatents: "removeKreaReferenceTitle",
@@ -20,6 +26,12 @@ const NODE_TITLE_KEYS = {
 };
 
 const NODE_DESCRIPTION_KEYS = {
+    NO8DRefTileSplit: "refTileSplitDescription",
+    NO8DRefTilePrepare: "refTilePrepareDescription",
+    NO8DRefTileAttach: "refTileAttachDescription",
+    NO8DRefTileAlign: "refTileAlignDescription",
+    NO8DRefTileColorMatch: "refTileColorMatchDescription",
+    NO8DRefTileStitch: "refTileStitchDescription",
     NO8DRemoveKrea2ReferenceLatents: "removeKreaReferenceDescription",
     NO8DImageGrid: "imageGridDescription",
     NO8DImageComposer: "imageComposerDescription",
@@ -29,6 +41,13 @@ const NODE_DESCRIPTION_KEYS = {
 };
 
 const WIDGET_LABELS = {
+    NO8DRefTileSplit: {
+        output_long_edge: "refTileOutputLongEdge",
+        tile_size: "refTileTileSize",
+        seed: "refTileSeed",
+    },
+    NO8DRefTilePrepare: { vision_size: "refTileVisionSize" },
+    NO8DRefTileColorMatch: { method: "refTileMethod" },
     NO8DImageGrid: {
         layout: "imageGridLayout",
         crop_mode: "imageGridCropMode",
@@ -147,11 +166,32 @@ const COMBO_LABELS = {
 };
 
 const INPUT_LABELS = {
+    NO8DRefTileSplit: { image: "refTileImage" },
+    NO8DRefTilePrepare: { tile: "refTileTile" },
+    NO8DRefTileAttach: { positive: "refTilePositive", reference_latent: "refTileReferenceLatent" },
+    NO8DRefTileAlign: { generated: "refTileGenerated", reference: "refTileReference" },
+    NO8DRefTileColorMatch: { image: "refTileImage", reference: "refTileReference" },
+    NO8DRefTileStitch: { tiles: "refTileTiles", plan: "refTilePlan" },
     NO8DImageTitle: { images: "imageTitleImages" },
     NO8DImageSize: { image: "imageSizeImage" },
 };
 
 const OUTPUT_LABELS = {
+    NO8DRefTileSplit: {
+        tiles: "refTileTiles",
+        plan: "refTilePlan",
+        seeds: "refTileSeeds",
+        reference: "refTileReference",
+    },
+    NO8DRefTilePrepare: {
+        reference: "refTileReference",
+        width: "refTileWidth",
+        height: "refTileHeight",
+    },
+    NO8DRefTileAttach: { positive: "refTilePositiveOut" },
+    NO8DRefTileAlign: { image: "refTileImageOut" },
+    NO8DRefTileColorMatch: { image: "refTileImageOut" },
+    NO8DRefTileStitch: { image: "refTileImageOut" },
     NO8DImageComposer: {
         image: "imageComposerImage",
         width: "imageComposerWidth",
