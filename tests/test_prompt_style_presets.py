@@ -211,7 +211,7 @@ class PromptStylePresetTests(unittest.TestCase):
         node = prompt_plus.NO8DBatchPromptPlus()
         node._cache.clear()
         with mock.patch.object(
-            prompt_plus,
+            prompt_plus._transport,
             "_chat_completion",
             side_effect=(json.dumps(conflicting), json.dumps(corrected)),
         ) as completion:
@@ -742,9 +742,9 @@ class PromptStylePresetTests(unittest.TestCase):
         self.assertEqual(normalized["services"][0]["vision_model"], "Qwen/Qwen3-VL-8B-Instruct")
 
     def test_timeout_is_not_retried_for_the_same_slow_request(self):
-        with mock.patch.object(prompt_plus, "_urlopen", side_effect=TimeoutError("slow")) as urlopen:
+        with mock.patch.object(prompt_plus._transport, "_urlopen", side_effect=TimeoutError("slow")) as urlopen:
             with self.assertRaisesRegex(RuntimeError, "request was not repeated"):
-                prompt_plus._chat_completion(
+                prompt_plus._transport._chat_completion(
                     "https://example.com/v1",
                     "",
                     "vision-model",
@@ -755,15 +755,15 @@ class PromptStylePresetTests(unittest.TestCase):
         self.assertEqual(urlopen.call_count, 1)
 
     def test_only_ark_uses_streaming_chat(self):
-        self.assertTrue(prompt_plus._uses_streaming_chat("https://ark.cn-beijing.volces.com/api/v3"))
-        self.assertFalse(prompt_plus._uses_streaming_chat("https://api.siliconflow.cn/v1"))
+        self.assertTrue(prompt_plus._transport._uses_streaming_chat("https://ark.cn-beijing.volces.com/api/v3"))
+        self.assertFalse(prompt_plus._transport._uses_streaming_chat("https://api.siliconflow.cn/v1"))
 
     def test_ark_doubao_seed_disables_deep_thinking(self):
-        with mock.patch.object(prompt_plus, "_urlopen", side_effect=TimeoutError("stop")), mock.patch.object(
-            prompt_plus.urllib.request, "Request", wraps=prompt_plus.urllib.request.Request
+        with mock.patch.object(prompt_plus._transport, "_urlopen", side_effect=TimeoutError("stop")), mock.patch.object(
+            prompt_plus._transport.urllib.request, "Request", wraps=prompt_plus._transport.urllib.request.Request
         ) as request:
             with self.assertRaises(RuntimeError):
-                prompt_plus._chat_completion(
+                prompt_plus._transport._chat_completion(
                     "https://ark.cn-beijing.volces.com/api/v3",
                     "test-key",
                     "doubao-seed-2-1-turbo-260628",
@@ -775,11 +775,11 @@ class PromptStylePresetTests(unittest.TestCase):
         self.assertEqual(payload["thinking"], {"type": "disabled"})
 
     def test_non_ark_compatible_api_does_not_receive_ark_thinking_option(self):
-        with mock.patch.object(prompt_plus, "_urlopen", side_effect=TimeoutError("stop")), mock.patch.object(
-            prompt_plus.urllib.request, "Request", wraps=prompt_plus.urllib.request.Request
+        with mock.patch.object(prompt_plus._transport, "_urlopen", side_effect=TimeoutError("stop")), mock.patch.object(
+            prompt_plus._transport.urllib.request, "Request", wraps=prompt_plus._transport.urllib.request.Request
         ) as request:
             with self.assertRaises(RuntimeError):
-                prompt_plus._chat_completion(
+                prompt_plus._transport._chat_completion(
                     "https://api.siliconflow.cn/v1",
                     "test-key",
                     "Qwen/Qwen3-VL-8B-Instruct",
@@ -800,10 +800,10 @@ class PromptStylePresetTests(unittest.TestCase):
             "done": True,
             "done_reason": "stop",
         }).encode("utf-8"))
-        with mock.patch.object(prompt_plus, "_urlopen", return_value=response), mock.patch.object(
-            prompt_plus.urllib.request, "Request", wraps=prompt_plus.urllib.request.Request
+        with mock.patch.object(prompt_plus._transport, "_urlopen", return_value=response), mock.patch.object(
+            prompt_plus._transport.urllib.request, "Request", wraps=prompt_plus._transport.urllib.request.Request
         ) as request:
-            result = prompt_plus._chat_completion(
+            result = prompt_plus._transport._chat_completion(
                 "http://127.0.0.1:11434",
                 "",
                 "vision-instruct",
@@ -831,12 +831,12 @@ class PromptStylePresetTests(unittest.TestCase):
             "done_reason": "length",
             "eval_count": 512,
         }).encode("utf-8"))
-        with mock.patch.object(prompt_plus, "_urlopen", return_value=response):
+        with mock.patch.object(prompt_plus._transport, "_urlopen", return_value=response):
             with self.assertRaisesRegex(
                 RuntimeError,
                 r"model=thinking-vision.*done_reason=length.*eval_count=512.*thinking_chars=32",
             ):
-                prompt_plus._chat_completion(
+                prompt_plus._transport._chat_completion(
                     "http://localhost:11434",
                     "",
                     "thinking-vision",
@@ -891,10 +891,10 @@ class PromptStylePresetTests(unittest.TestCase):
         )
         response.__enter__ = mock.Mock(return_value=response)
         response.__exit__ = mock.Mock(return_value=False)
-        with mock.patch.object(prompt_plus, "_urlopen", return_value=response), mock.patch.object(
-            prompt_plus.urllib.request, "Request", wraps=prompt_plus.urllib.request.Request
+        with mock.patch.object(prompt_plus._transport, "_urlopen", return_value=response), mock.patch.object(
+            prompt_plus._transport.urllib.request, "Request", wraps=prompt_plus._transport.urllib.request.Request
         ) as request:
-            result = prompt_plus._chat_completion(
+            result = prompt_plus._transport._chat_completion(
                 "https://ark.cn-beijing.volces.com/api/v3",
                 "test-key",
                 "doubao-model",
@@ -907,7 +907,7 @@ class PromptStylePresetTests(unittest.TestCase):
         self.assertEqual(result, "first second")
 
     def test_ark_timeout_names_provider_and_model_without_qwen_advice(self):
-        message = prompt_plus._timeout_message(
+        message = prompt_plus._transport._timeout_message(
             "https://ark.cn-beijing.volces.com/api/v3", "doubao-seed-2-1-turbo-260628"
         )
         self.assertIn("ark.cn-beijing.volces.com", message)
@@ -919,10 +919,10 @@ class PromptStylePresetTests(unittest.TestCase):
             b'data: {"error":{"code":"RequestBurstTooFast","message":"slow down","type":"TooManyRequests"}}\n\n'
         )
         success = io.BytesIO(b'data: {"choices":[{"delta":{"content":"result"}}]}\n\ndata: [DONE]\n\n')
-        with mock.patch.object(prompt_plus, "_urlopen", side_effect=[burst, success]) as urlopen, mock.patch.object(
-            prompt_plus.time, "sleep"
+        with mock.patch.object(prompt_plus._transport, "_urlopen", side_effect=[burst, success]) as urlopen, mock.patch.object(
+            prompt_plus._transport.time, "sleep"
         ) as sleep:
-            result = prompt_plus._chat_completion(
+            result = prompt_plus._transport._chat_completion(
                 "https://ark.cn-beijing.volces.com/api/v3",
                 "test-key",
                 "doubao-model",
@@ -932,18 +932,18 @@ class PromptStylePresetTests(unittest.TestCase):
             )
         self.assertEqual(result, "result")
         self.assertEqual(urlopen.call_count, 2)
-        sleep.assert_called_once_with(prompt_plus._ARK_BURST_RETRY_DELAY)
+        sleep.assert_called_once_with(prompt_plus._transport._ARK_BURST_RETRY_DELAY)
 
     def test_streaming_error_after_content_is_not_retried(self):
         response = io.BytesIO(
             b'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'
             b'data: {"error":{"code":"RequestBurstTooFast","message":"slow down","type":"TooManyRequests"}}\n\n'
         )
-        with mock.patch.object(prompt_plus, "_urlopen", return_value=response) as urlopen, mock.patch.object(
-            prompt_plus.time, "sleep"
+        with mock.patch.object(prompt_plus._transport, "_urlopen", return_value=response) as urlopen, mock.patch.object(
+            prompt_plus._transport.time, "sleep"
         ) as sleep:
             with self.assertRaisesRegex(RuntimeError, "RequestBurstTooFast"):
-                prompt_plus._chat_completion(
+                prompt_plus._transport._chat_completion(
                     "https://ark.cn-beijing.volces.com/api/v3",
                     "test-key",
                     "doubao-model",
@@ -959,11 +959,11 @@ class PromptStylePresetTests(unittest.TestCase):
             b'data: {"choices":[{"delta":{"reasoning_content":"analysis"}}]}\n\n'
             b'data: {"error":{"code":"RequestBurstTooFast","message":"slow down","type":"TooManyRequests"}}\n\n'
         )
-        with mock.patch.object(prompt_plus, "_urlopen", return_value=response) as urlopen, mock.patch.object(
-            prompt_plus.time, "sleep"
+        with mock.patch.object(prompt_plus._transport, "_urlopen", return_value=response) as urlopen, mock.patch.object(
+            prompt_plus._transport.time, "sleep"
         ) as sleep:
             with self.assertRaisesRegex(RuntimeError, "RequestBurstTooFast"):
-                prompt_plus._chat_completion(
+                prompt_plus._transport._chat_completion(
                     "https://ark.cn-beijing.volces.com/api/v3",
                     "test-key",
                     "doubao-model",
@@ -976,12 +976,12 @@ class PromptStylePresetTests(unittest.TestCase):
 
     def test_ark_batches_are_serial_instead_of_burst_parallel(self):
         self.assertFalse(
-            prompt_plus._should_parallelize_requests(
+            prompt_plus._transport._should_parallelize_requests(
                 3, "https://ark.cn-beijing.volces.com/api/v3", "openai_compatible"
             )
         )
         self.assertTrue(
-            prompt_plus._should_parallelize_requests(3, "https://api.siliconflow.cn/v1", "openai_compatible")
+            prompt_plus._transport._should_parallelize_requests(3, "https://api.siliconflow.cn/v1", "openai_compatible")
         )
 
     def test_small_vision_input_is_upscaled_to_target_edge(self):

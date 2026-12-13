@@ -34,7 +34,7 @@
         "Node name for S&R": "VAELoader"
       },
       "widgets_values": [
-        "Wan2.1_VAE_upscale2x_imageonly_real_v1.safetensors"
+        "qwenImageVAESharpKrea2_sharpFp32.safetensors"
       ]
     },
     {
@@ -132,13 +132,6 @@
         "Node name for S&R": "CLIPLoader",
         "cnr_id": "comfy-core",
         "ver": "0.8.2",
-        "models": [
-          {
-            "name": "qwen_3_8b_fp8mixed.safetensors",
-            "url": "https://huggingface.co/Comfy-Org/flux2-klein-9B/resolve/main/split_files/text_encoders/qwen_3_8b_fp8mixed.safetensors",
-            "directory": "text_encoders"
-          }
-        ],
         "enableTabs": false,
         "tabWidth": 65,
         "tabXOffset": 10,
@@ -153,7 +146,7 @@
         }
       },
       "widgets_values": [
-        "qwen3vl_4b_fp8_scaled.safetensors",
+        "qwen3vl_4b_int8_convrot.safetensors",
         "krea2",
         "default"
       ]
@@ -178,7 +171,7 @@
       "outputs": [],
       "properties": {},
       "widgets_values": [
-        "## [View more prompt libraries & usage guides here](https://www.patreon.com/no8d/posts/no8d-prompt-164632304?utm_medium=clipboard_copy&utm_source=copyLink&utm_campaign=postshare_creator&utm_content=join_link)"
+        "## [View more prompt libraries & usage guides here](https://www.patreon.com/no8d/posts/no8d-prompt-164632304?utm_medium=clipboard_copy&utm_source=copyLink&utm_campaign=postshare_creator&utm_content=join_link)\n\nBefore running: select your installed MODEL / CLIP / VAE files. Import a TXT / CSV / XLSX library and select cards in both Prompt Libraries nodes. The plugin starts with an empty library."
       ],
       "color": "#232",
       "bgcolor": "#353"
@@ -635,44 +628,6 @@
         "Node name for S&R": "PreviewImage"
       },
       "widgets_values": []
-    },
-    {
-      "id": 1443,
-      "type": "Label (rgthree)",
-      "pos": [
-        -24310,
-        470
-      ],
-      "size": [
-        2432.8125,
-        240
-      ],
-      "flags": {
-        "pinned": true,
-        "allow_interaction": false
-      },
-      "order": 8,
-      "mode": 0,
-      "inputs": [],
-      "outputs": [],
-      "title": "🥸 NO8D-Controls ✨",
-      "properties": {
-        "fontSize": 240,
-        "fontFamily": "Arial",
-        "fontColor": "orange",
-        "textAlign": "left",
-        "backgroundColor": "transparent",
-        "padding": 0,
-        "borderRadius": 0,
-        "angle": 0,
-        "ue_properties": {
-          "widget_ue_connectable": {},
-          "version": "7.8",
-          "input_ue_unconnectable": {}
-        }
-      },
-      "color": "#fff0",
-      "bgcolor": "#fff0"
     }
   ],
   "links": [

@@ -4,6 +4,18 @@ All notable changes to ComfyUI-NO8D-controls will be documented in this file.
 
 The project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+- Tested the three example workflows with real model weights using the variants and limits documented in `docs/example-workflow-validation.md`; removed decorative rgthree nodes from the UI examples.
+- Fix legacy prompt and latent widget restoration before native configuration, and let Generate and A/B preview canvases fill resized Nodes 2.0 rows.
+- Prevent A/B preview cleanup from recursively resizing nodes and blocking frontend startup.
+- Keep image/caption filename pairs unique, including caption-only collisions.
+- Share prompt API address handling and request transport; run API validation outside the server event loop.
+- Detect Generate's model family from the loaded configuration and preserve native subgraph links and caching.
+- Scope Krea2 pixel caches to one sampling call and preserve block metadata and post-input patches.
+- Make cutout and OpenCV dependencies optional; stop bundling large prompt libraries.
+- Use native language-setting events instead of compositor polling, read XLSX bundles once, and run regression tests in CI.
+
 ## [1.6.0] - 2026-12-01
 
 ### Added

@@ -1,6 +1,6 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { no8dLocale, t } from "./no8d_i18n.js";
+import { no8dLocale, onLocaleChange, t } from "./no8d_i18n.js";
 
 const NODE_NAME = "NO8DImageComposer";
 const RATIOS = ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "21:9", "9:21"];
@@ -1090,9 +1090,7 @@ app.registerExtension({
     name: "NO8D.Control.ImageComposer",
     setup() {
         refreshComposerLocale(true);
-        window.addEventListener("storage", () => refreshComposerLocale(true));
-        window.addEventListener("languagechange", () => refreshComposerLocale(true));
-        setInterval(() => refreshComposerLocale(), 1000);
+        onLocaleChange(() => refreshComposerLocale(true));
     },
     async beforeRegisterNodeDef(nodeType, nodeData) {
         if (nodeData.name !== NODE_NAME) return;

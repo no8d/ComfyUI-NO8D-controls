@@ -18,6 +18,30 @@ function loadWidget(file, className, vueNodesMode) {
     return context;
 }
 
+test("image loader restores missing native width and height slots on old workflows", async () => {
+    const context = loadWidget("image_loader_i18n.js", "installLoaderUi", true);
+    context.wrapBypassRefresh = () => {};
+    context.setTimeout = () => {};
+    const workflow = JSON.parse(readFileSync(new URL("../examples/NO8D-controls-example.json", import.meta.url), "utf8"));
+    const saved = workflow.nodes.find((node) => node.type === "NO8DLoadImages");
+    const info = { outputs: [saved.outputs[0]] };
+    class Loader {
+        onConfigure(data) { this.outputs = [...data.outputs]; }
+        addOutput(name, type, options) { this.outputs.push({ name, type, ...options }); }
+    }
+    await context.app.extension.beforeRegisterNodeDef(Loader, { name: "NO8DLoadImages" });
+    const node = new Loader();
+    node.onConfigure(info);
+    assert.equal(node.outputs[0], info.outputs[0]);
+    assert.deepEqual(node.outputs.slice(1).map((slot) => [slot.name, slot.type, slot.shape]), [
+        ["width", "INT", info.outputs[0].shape],
+        ["height", "INT", info.outputs[0].shape],
+    ]);
+    const currentOutputs = [...node.outputs];
+    node.onConfigure({ outputs: currentOutputs });
+    assert.deepEqual(node.outputs, currentOutputs);
+});
+
 test("comparison fits the supplied Nodes 2.0 widget bounds", () => {
     const { Widget } = loadWidget("compare_slider_preview.js", "NO8DCompareWidget", true);
     const node = { size: [900, 1200] };
@@ -25,6 +49,31 @@ test("comparison fits the supplied Nodes 2.0 widget bounds", () => {
     const ctx = new Proxy({}, { get: () => () => {} });
     widget.draw(ctx, node, 400, 1, 320);
     assert.deepEqual(Array.from(widget.rect), [10, 11, 380, 300]);
+});
+
+test("legacy preview cleanup does not recurse through native widget resize", () => {
+    const context = loadWidget("compare_slider_preview.js", "NO8DCompareWidget", true);
+    let widgets = [{ name: "auto_output" }, { name: "no8d_compare_slider" }];
+    let assignments = 0;
+    const node = {
+        get widgets() { return widgets; },
+        set widgets(value) {
+            assert.ok(++assignments < 3, "widget assignment must not re-enter indefinitely");
+            widgets = value;
+            context.removeLegacyDomWidgets(this);
+        },
+    };
+    context.removeLegacyDomWidgets(node);
+    context.removeLegacyDomWidgets(node);
+    assert.equal(assignments, 1);
+    assert.equal(widgets.length, 1);
+});
+
+test("comparison declares a growable row through the native layout contract", () => {
+    const { Widget } = loadWidget("compare_slider_preview.js", "NO8DCompareWidget", true);
+    const widget = new Widget({});
+    assert.equal(typeof widget.computeSize, "undefined", "computeSize would make the Vue row content-sized");
+    assert.ok(widget.computeLayoutSize().maxHeight > 1500);
 });
 
 test("comparison keeps classic node-filling layout", () => {
@@ -239,7 +288,7 @@ test("Vue canvas follows stretched row height, shrinks, and releases resize trac
     const widget = { triggerDraw: () => draws++ };
     context.prepareLegacyCanvas(ctx, 600, 320, widget);
     assert.equal(canvas.height, 1600);
-    assert.equal(canvas.style.left, "12px", "native negative margin is neutralized for symmetric content insets");
+    assert.equal(Number.parseFloat(canvas.style.left) || 0, 0, "full-width canvas stays centered in the native row");
     assert.equal(widget.renderHeight, 798);
     assert.equal(canvas.style.height, "800px");
     row.clientHeight = 450;
@@ -259,7 +308,7 @@ test("comparison restores native cached outputs for root and subgraph nodes", ()
     context.api.apiURL = (url) => url;
     let loaded = 0;
     context.Image = class {
-        set src(value) { this.url = value; this.naturalWidth = 64; this.naturalHeight = 32; this.onload?.(); loaded++; }
+        set src(value) { this.url = value; this.naturalWidth = 64; this.naturalHeight = 32; this.complete = true; this.onload?.(); loaded++; }
     };
     const createNode = (id) => ({ id, type: "NO8DABPreview", widgets: [],
         addCustomWidget(widget) { this.widgets.push(widget); return widget; } });
@@ -279,7 +328,7 @@ test("comparison activation restores outputs that arrived before node creation",
     const context = loadWidget("compare_slider_preview.js", "NO8DCompareWidget", true);
     context.URLSearchParams = URLSearchParams;
     context.api.apiURL = (url) => url;
-    context.Image = class { set src(value) { this.naturalWidth = 64; this.onload?.(); } };
+    context.Image = class { set src(value) { this.naturalWidth = 64; this.complete = true; this.onload?.(); } };
     const output = { a_images: [{ filename: "early.png", type: "temp" }] };
     context.app.nodeOutputs = { "1": output };
     let node;
@@ -296,12 +345,65 @@ test("image loader hides internal values without converting them to sockets", ()
     const source = readFileSync(new URL("../web/image_loader_i18n.js", import.meta.url), "utf8")
         .replace(/^import .*;\r?\n/gm, "");
     vm.runInContext(source, context);
-    const widgets = ["image_files", "output_files", "crop_multiple"].map((name) => ({ name, type: "converted-widget", value: name === "crop_multiple" ? "16" : "[]" }));
-    context.hideInternalWidgets({ widgets });
+    const widgets = ["image_files", "output_files"].map((name) => ({ name, type: "converted-widget", value: "[]" }));
+    const crop = { name: "crop_multiple", type: "combo", value: "16" };
+    context.hideInternalWidgets({ widgets: [...widgets, crop] });
     for (const widget of widgets) {
         assert.equal(widget.type, "hidden");
         assert.equal(widget.hidden, true);
         assert.equal(widget.serialize, true, "internal values still reach saved workflows and the backend");
     }
-    assert.equal(widgets[2].value, "16");
+    assert.deepEqual(crop, { name: "crop_multiple", type: "combo", value: "16" });
+});
+
+
+test("comparison resolves current UUID cache keys and encoded node locators", () => {
+    const c = loadWidget("compare_slider_preview.js", "NO8DCompareWidget", true);
+    const uuid = "9e2061c0-1c11-45fb-8735-ab62f04cb6a8";
+    const nested = { id: 7 }, encodedNested = { id: "7:mask" }, encodedRoot = { id: "12:aux" };
+    const subgraph = { id: uuid, getNodeById(id) { return id === "7" ? nested : id === "7:mask" ? encodedNested : null; } };
+    c.app.rootGraphOrUndefined = {
+        subgraphs: new Map([[uuid, subgraph]]),
+        getNodeById(id) { return id === "12:aux" ? encodedRoot : null; }
+    };
+    assert.equal(c.nodeFromOutputId(uuid + ":7"), nested);
+    assert.equal(c.nodeFromOutputId("~root:12%3Aaux"), encodedRoot);
+    assert.equal(c.nodeFromOutputId("~subgraph:" + uuid + ":7%3Amask"), encodedNested);
+    assert.equal(c.nodeFromOutputId("~root:%GG"), null);
+});
+
+test("replaying one execution does not replace the previous A/B comparison", () => {
+    const c = loadWidget("compare_slider_preview.js", "NO8DCompareWidget", true);
+    c.URLSearchParams = URLSearchParams;
+    c.api.apiURL = (url) => url;
+    c.Image = class { set src(_) { this.naturalWidth = 64; this.onload?.(); } };
+    const node = {};
+    const ref = (filename) => ({ filename, type: "temp" });
+    const first = { a_images: [ref("first.png")] }, second = { a_images: [ref("second.png")] };
+    c.receivePreviewRefs(node, first);
+    c.receivePreviewRefs(node, second);
+    c.receivePreviewRefs(node, { ui: second });
+    c.receivePreviewRefs(node, {});
+    assert.equal(node._no8dABImages.a.ref.filename, "second.png");
+    assert.equal(node._no8dABImages.b.ref.filename, "first.png");
+});
+
+test("pending shared image redraws after its originating slot has changed", () => {
+    const c = loadWidget("compare_slider_preview.js", "NO8DCompareWidget", true);
+    c.URLSearchParams = URLSearchParams;
+    c.api.apiURL = (url) => url;
+    c.Image = class { set src(value) { this.url = value; } };
+    let draw = 0;
+    const node = { _no8dCompareWidget: { triggerDraw() { draw++; } } };
+    const ref = (filename) => ({ filename, type: "temp" });
+    c.loadPreviewImage(node, "a", ref("shared.png"));
+    c.loadPreviewImage(node, "b", ref("shared.png"));
+    const img = node._no8dABImages.b.img;
+    c.loadPreviewImage(node, "a", ref("other.png"));
+    const before = draw;
+    img.naturalWidth = 96;
+    img.complete = true;
+    img.onload();
+    assert.equal(draw, before + 1);
+    assert.equal(node.imgs[0], img);
 });

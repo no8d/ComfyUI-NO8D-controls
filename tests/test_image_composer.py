@@ -362,13 +362,13 @@ class ImageComposerTests(unittest.TestCase):
         source = (
             Path(__file__).resolve().parents[1] / "web" / "image_composer.js"
         ).read_text(encoding="utf-8")
-        self.assertIn('import { no8dLocale, t } from "./no8d_i18n.js"', source)
+        self.assertIn('import { no8dLocale, onLocaleChange, t } from "./no8d_i18n.js"', source)
         self.assertIn('"打开图层合成器": "Open Image Composer"', source)
         self.assertIn('"自动抠像": "Auto cutout"', source)
         self.assertIn('button.textContent = composerText("打开图层合成器")', source)
         self.assertIn('openEditorRefresh?.()', source)
-        self.assertIn('window.addEventListener("languagechange", () => refreshComposerLocale(true))', source)
-        self.assertIn('setInterval(() => refreshComposerLocale(), 1000)', source)
+        self.assertIn('onLocaleChange(() => refreshComposerLocale(true))', source)
+        self.assertNotIn("setInterval(", source)
         translations = (
             Path(__file__).resolve().parents[1] / "web" / "no8d_i18n.js"
         ).read_text(encoding="utf-8")

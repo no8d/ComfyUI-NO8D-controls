@@ -1,5 +1,5 @@
 import { app } from "../../scripts/app.js";
-import { no8dLocale, t } from "./no8d_i18n.js";
+import { no8dLocale, onLocaleChange, t } from "./no8d_i18n.js";
 import { refreshBypassElements, registerWidgetBypassElements, wrapBypassRefresh } from "./no8d_bypass.js";
 
 const PROMPT_NODE = "NO8DBatchPromptPlus";
@@ -118,7 +118,26 @@ function migrateLegacyWidgetValues(node, nodeName, info) {
             "JSON structure": "Ideogram4",
             "JSON caption (Ideogram-style)": "Ideogram4",
         };
-        if (promptRuleAliases[String(values[0] || "").trim()]) values[0] = promptRuleAliases[String(values[0] || "").trim()];
+        const named = info.widgets_values_named;
+        const rule = promptRuleAliases[String(named?.prompt_rules ?? values[0] ?? "").trim()];
+        if (rule) {
+            values[0] = rule;
+            if (info.widgets_values_named) info.widgets_values_named.prompt_rules = rule;
+            const widget = node.widgets?.find((widget) => widget.name === "prompt_rules");
+            if (widget) widget.value = rule;
+        }
+        for (const [index, name, display] of [
+            [1, "style_preset", STYLE_DISPLAY],
+            [2, "composition_preset", COMPOSITION_DISPLAY],
+            [3, "length_preset", LENGTH_DISPLAY],
+            [4, "output_language", LANGUAGE_DISPLAY],
+        ]) {
+            const saved = named?.[name] ?? values[index];
+            if (saved === undefined) continue;
+            const value = canonicalOptionValue(saved, display);
+            values[index] = value;
+            if (named) named[name] = value;
+        }
         return;
     }
     if (nodeName === PROMPT_VIEW) {
@@ -347,8 +366,7 @@ app.registerExtension({
     async setup() {
         activeLocale = no8dLocale();
         setTimeout(() => applyAllPromptLabelsIfNeeded(true), 500);
-        window.addEventListener("storage", () => applyAllPromptLabelsIfNeeded(true));
-        window.addEventListener("languagechange", () => applyAllPromptLabelsIfNeeded(true));
+        onLocaleChange(() => applyAllPromptLabelsIfNeeded(true));
     },
     async nodeCreated(node) {
         applyWidgetLabels(node);
@@ -356,6 +374,11 @@ app.registerExtension({
     async beforeRegisterNodeDef(nodeType, nodeData) {
         if (![PROMPT_NODE, DYNAMIC_PROMPT_NODE, PROMPT_VIEW].includes(nodeData.name)) return;
         wrapBypassRefresh(nodeType);
+        const configure = nodeType.prototype.configure;
+        nodeType.prototype.configure = function () {
+            migrateLegacyWidgetValues(this, nodeData.name, arguments[0]);
+            return configure.apply(this, arguments);
+        };
         const onCreated = nodeType.prototype.onNodeCreated;
         nodeType.prototype.onNodeCreated = function () {
             if (onCreated) onCreated.apply(this, arguments);
@@ -363,7 +386,6 @@ app.registerExtension({
         };
         const onConfigure = nodeType.prototype.onConfigure;
         nodeType.prototype.onConfigure = function () {
-            migrateLegacyWidgetValues(this, nodeData.name, arguments[0]);
             if (onConfigure) onConfigure.apply(this, arguments);
             setTimeout(() => {
                 applyWidgetLabels(this);

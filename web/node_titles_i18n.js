@@ -1,5 +1,5 @@
 import { app } from "../../scripts/app.js";
-import { no8dLocale, t } from "./no8d_i18n.js";
+import { no8dLocale, onLocaleChange, t } from "./no8d_i18n.js";
 
 const NODE_TITLE_KEYS = {
     NO8DRefTileSplit: "refTileSplitTitle",
@@ -382,8 +382,7 @@ app.registerExtension({
     async setup() {
         activeLocale = no8dLocale();
         setTimeout(() => applyAllNodeTitles(true), 500);
-        window.addEventListener("storage", () => applyAllNodeTitles(true));
-        window.addEventListener("languagechange", () => applyAllNodeTitles(true));
+        onLocaleChange(() => applyAllNodeTitles(true));
     },
     async nodeCreated(node) {
         applyNodeTitle(node);

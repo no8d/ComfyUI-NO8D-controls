@@ -2,9 +2,18 @@
 
 from __future__ import annotations
 
-import cv2
 import math
 import numpy as np
+
+try:
+    import cv2
+except ImportError:
+    cv2 = None
+
+
+def require_opencv():
+    if cv2 is None:
+        raise RuntimeError("NO8D tile processing requires OpenCV. Install requirements-tiled.txt in ComfyUI's Python environment, then restart ComfyUI.")
 
 OVERLAP = 256
 FEATHER = 96
@@ -50,6 +59,7 @@ def axis_blend(intervals, index):
 
 def match_colors(image, reference, method):
     if method == "none": return image
+    require_opencv()
     if method == "wavelet":
         low_image, low_reference = image, reference
         for radius in (1, 2, 4, 8, 16):
@@ -106,6 +116,7 @@ def _local_offsets(reference, aligned):
 
 
 def align_image(reference, generated):
+    require_opencv()
     height, width = generated.shape[:2]
     scale = min(1.0, 640 / max(height, width))
     small_width, small_height = round(width * scale), round(height * scale)

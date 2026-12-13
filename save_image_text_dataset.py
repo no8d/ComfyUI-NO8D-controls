@@ -184,8 +184,8 @@ def _parse_name_parts(name_parts_json: str):
     return cleaned
 
 
-def _unique_path(path: Path) -> Path:
-    if not path.exists():
+def _unique_path(path: Path, with_caption: bool = False) -> Path:
+    if not path.exists() and not (with_caption and path.with_suffix(".txt").exists()):
         return path
     stem = path.stem
     suffix = path.suffix
@@ -193,7 +193,7 @@ def _unique_path(path: Path) -> Path:
     counter = 1
     while True:
         candidate = parent / f"{stem}_{counter:06d}{suffix}"
-        if not candidate.exists():
+        if not candidate.exists() and not (with_caption and candidate.with_suffix(".txt").exists()):
             return candidate
         counter += 1
 
@@ -391,9 +391,8 @@ class NO8DSaveImageTextDataset:
             text_path = folder / f"{base_name}.txt"
             has_caption = caption is not None
 
-            if image_path.exists() or (has_caption and text_path.exists()):
-                image_path = _unique_path(image_path)
-                text_path = image_path.with_suffix(".txt")
+            image_path = _unique_path(image_path, with_caption=has_caption)
+            text_path = image_path.with_suffix(".txt")
 
             image_metadata = _markdown_metadata(_caption_at(metadata, batch_index)) if _safe_int(embed_metadata, 1) else {}
             _save_image(image_path, pil_image, image_format, quality, image_metadata)

@@ -1,7 +1,7 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { passMouseToComfy, shouldPassKeyToComfy, shouldPassMouseToComfy } from "./no8d_comfy_events.js";
-import { no8dLocale, t } from "./no8d_i18n.js";
+import { no8dLocale, onLocaleChange, t } from "./no8d_i18n.js";
 import { refreshBypassElements, registerBypassElement, wrapBypassRefresh } from "./no8d_bypass.js";
 
 const NODE_NAME = "NO8DLoraStack";
@@ -755,8 +755,7 @@ app.registerExtension({
             }
             refreshAllLoraLabels(true);
         }, 500);
-        window.addEventListener("storage", () => refreshAllLoraLabels(true));
-        window.addEventListener("languagechange", () => refreshAllLoraLabels(true));
+        onLocaleChange(() => refreshAllLoraLabels(true));
     },
     async nodeCreated(node) {
         if (node?.type !== NODE_NAME && node?.comfyClass !== NODE_NAME) return;

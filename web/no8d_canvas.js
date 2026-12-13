@@ -11,11 +11,6 @@ export function prepareLegacyCanvas(ctx, width, height, widget) {
     }
     if (widget && widget.renderCanvas !== canvas) releaseLegacyCanvas(widget);
     const layoutWidth = canvas.parentElement.clientWidth || width;
-    // The native bridge cancels the row's horizontal padding with a negative
-    // margin. Keep this canvas inside the content box on both sides.
-    const marginLeft = typeof getComputedStyle === "function"
-        ? parseFloat(getComputedStyle(canvas.parentElement).marginLeft) || 0 : 0;
-    canvas.style.left = `${Math.max(0, -marginLeft)}px`;
     const layoutHeight = Math.max(height + 2, canvas.parentElement.clientHeight || 0);
     canvas._no8dLayoutWidth = layoutWidth;
     canvas._no8dLayoutHeight = layoutHeight;

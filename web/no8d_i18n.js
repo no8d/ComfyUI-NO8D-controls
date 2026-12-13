@@ -141,15 +141,16 @@ const TEXT = {
         imageLoaderSelectedCount: "selected",
         imageLoaderThumbSize: "Thumbnail size",
         imageLoaderMaxThumbSize: "Max thumbnail size",
-        imageLoaderCropNone: "No crop",
-        imageLoaderCropMultipleSuffix: "multiple",
-        imageLoaderCropMultipleTitle: "Upscale images below 1 megapixel proportionally first, then center-crop to an exact common aspect ratio and the selected side multiple, retaining the most pixels",
+        imageLoaderCropMultiple: "Crop multiple",
         imageLoaderThumbFailed: "Thumbnail failed",
         imageLoaderUploading: "Loading...",
         imageLoaderUploadFailed: "Image upload failed",
         imageLoaderPasteHint: "Click the preview, then press Ctrl+V to paste images",
         imageLoaderOpenOriginal: "Double-click to open the original image",
         imageLoaderImages: "Images",
+        imageLoaderResolution: "Output resolution",
+        imageLoaderWidth: "Width",
+        imageLoaderHeight: "Height",
         saveFolderPath: "Folder path",
         saveImageFormat: "Image format",
         saveQuality: "Quality",
@@ -448,15 +449,16 @@ const TEXT = {
         imageLoaderSelectedCount: "张已选中",
         imageLoaderThumbSize: "缩略图尺寸",
         imageLoaderMaxThumbSize: "最大缩略图尺寸",
-        imageLoaderCropNone: "不裁切",
-        imageLoaderCropMultipleSuffix: "倍数",
-        imageLoaderCropMultipleTitle: "不足100万像素时先等比例放大，再按精确常规比例及所选边长倍数居中裁切，优先保留最多像素",
+        imageLoaderCropMultiple: "裁切倍数",
         imageLoaderThumbFailed: "缩略图加载失败",
         imageLoaderUploading: "加载中...",
         imageLoaderUploadFailed: "图像上传失败",
         imageLoaderPasteHint: "点击预览区后按 Ctrl+V 粘贴图像",
         imageLoaderOpenOriginal: "双击打开原图",
         imageLoaderImages: "图像",
+        imageLoaderResolution: "输出分辨率",
+        imageLoaderWidth: "宽度",
+        imageLoaderHeight: "高度",
         saveFolderPath: "文件夹路径",
         saveImageFormat: "图像格式",
         saveQuality: "质量",
@@ -702,4 +704,11 @@ export function no8dLocale() {
 export function t(key) {
     const lang = no8dLocale();
     return TEXT[lang]?.[key] || TEXT.en[key] || key;
+}
+
+export function onLocaleChange(callback) {
+    app.ui?.settings?.addEventListener("Comfy.Locale.change", callback);
+    app.ui?.settings?.addEventListener("Comfy.Language.change", callback);
+    window.addEventListener("storage", callback);
+    window.addEventListener("languagechange", callback);
 }

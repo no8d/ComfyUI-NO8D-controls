@@ -45,6 +45,23 @@ def sample_preview():
 
 
 class KreaStyleSelectorTests(unittest.TestCase):
+    def test_xlsx_bundle_is_read_once_even_when_metadata_is_the_active_sheet(self):
+        import io
+        import openpyxl
+
+        workbook = openpyxl.Workbook()
+        workbook.active.append(["Name", "Prompt"])
+        workbook.active.append(["sample", "a sample prompt"])
+        workbook.create_sheet("_NO8D_DATA").append(["name", "favorite"])
+        workbook.active = 1
+        output = io.BytesIO()
+        workbook.save(output)
+        with mock.patch.object(openpyxl, "load_workbook", wraps=openpyxl.load_workbook) as load:
+            rows, previews, portable = module._parse_import_bundle(output.getvalue(), "sample.xlsx")
+        self.assertEqual(load.call_count, 1)
+        self.assertEqual(rows[0]["name"], "sample")
+        self.assertEqual(rows[0]["prompt"], "a sample prompt")
+
     def test_missing_openpyxl_reports_the_comfyui_dependency_install_path(self):
         with mock.patch.object(module.importlib, "import_module", side_effect=ModuleNotFoundError("openpyxl")):
             with self.assertRaisesRegex(RuntimeError, r"requirements\.txt.*ComfyUI"):
@@ -86,11 +103,6 @@ class KreaStyleSelectorTests(unittest.TestCase):
 
     def test_no_library_is_loaded_at_import_time(self):
         self.assertEqual(module._STYLES, ())
-
-    def test_optional_libraries_are_bundled_as_xlsx_files(self):
-        files = sorted(module._BUILTIN_LIBRARY_DIR.rglob("*.xlsx"))
-        self.assertTrue(files)
-        self.assertFalse(any(module._BUILTIN_LIBRARY_DIR.glob("*.csv")))
 
     def test_new_node_is_empty_until_a_library_is_imported(self):
         with tempfile.TemporaryDirectory() as directory:

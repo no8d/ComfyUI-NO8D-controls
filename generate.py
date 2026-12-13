@@ -44,10 +44,10 @@ class NO8DGenerate:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "model": ("MODEL", {"rawLink": True}),
-                "positive": ("CONDITIONING",),
+                "model": ("MODEL", {"lazy": True}),
+                "positive": ("CONDITIONING", {"rawLink": True}),
                 "vae": ("VAE", {"rawLink": True}),
-                "latent": ("LATENT",),
+                "latent": ("LATENT", {"rawLink": True}),
                 "steps": ("INT", {"default": 6, "min": 1, "max": 10000}),
                 "cfg": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 100.0, "step": 0.1, "round": 0.01}),
                 "sampler_name": (comfy.samplers.KSampler.SAMPLERS, {"default": "euler"}),
@@ -57,9 +57,10 @@ class NO8DGenerate:
                 "mask_feather": ("INT", {"default": 50, "min": 0, "max": 100, "step": 1}),
                 "canvas": ("NO8D_GENERATE_CANVAS",),
             },
-            "optional": {"negative": ("CONDITIONING",)},
+            "optional": {"negative": ("CONDITIONING", {"rawLink": True})},
             "hidden": {
                 "prompt": "PROMPT",
+                "dynprompt": "DYNPROMPT",
                 "unique_id": "UNIQUE_ID",
             },
         }
@@ -69,6 +70,13 @@ class NO8DGenerate:
     FUNCTION = "expand"
     OUTPUT_NODE = True
     CATEGORY = "NO8D-controls"
+
+    def check_lazy_status(self, model=None, canvas="", **kwargs):
+        try:
+            state = json.loads(canvas) if canvas else {}
+        except (TypeError, json.JSONDecodeError):
+            state = {}
+        return ["model"] if model is None and not state.get("manual_output_file") else []
 
     def expand(
         self,
@@ -87,6 +95,7 @@ class NO8DGenerate:
         negative=None,
         prompt=None,
         unique_id=None,
+        dynprompt=None,
     ):
         graph = GraphBuilder()
 
@@ -102,19 +111,19 @@ class NO8DGenerate:
         outpaint_active = bool(canvas_state.get("outpaint_active"))
         canvas_width = self._canvas_dimension(canvas_state.get("canvas_width"), 1024)
         canvas_height = self._canvas_dimension(canvas_state.get("canvas_height"), 1024)
-        use_klein_reference = self._uses_flux2_klein_reference(prompt, model)
-        uses_krea2_model = self._uses_krea2_model(prompt, model)
-        # Krea2 editing always uses its native source-patch and grounded-image
-        # conditioning. LoRAs may improve edit fidelity, but they must not
-        # decide whether the source image reaches the model at all.
-        use_krea2_reference = uses_krea2_model
-
         if manual_output_file:
             published = graph.node("LoadImage", image=manual_output_file)
             return {
                 "result": (published.out(0),),
                 "expand": graph.finalize(),
             }
+
+        model_family = model.model.model_config.unet_config.get("image_model")
+        use_flux2_reference = model_family == "flux2"
+        use_krea2_reference = model_family == "krea2"
+        if dynprompt is not None:
+            # Keep model links in the expanded graph so native subnodes cache independently.
+            model = dynprompt.get_node(unique_id)["inputs"]["model"]
 
         if mask_active and (not base_image_file or not mask_image_file):
             raise RuntimeError(
@@ -172,17 +181,17 @@ class NO8DGenerate:
             # Edit-model reference branches have their own native target
             # latent. Differential Diffusion belongs only to the generic
             # masked-sampling path.
-            if not use_krea2_reference and not use_klein_reference:
+            if not use_krea2_reference and not use_flux2_reference:
                 differential = graph.node(
                     "DifferentialDiffusion", model=model, strength=1.0,
                 )
                 sample_model = differential.out(0)
             output_mask = mask.out(0)
-            if (uses_krea2_model or use_klein_reference) and source_image_file:
+            if (use_krea2_reference or use_flux2_reference) and source_image_file:
                 source = graph.node("LoadImage", image=source_image_file)
-                if uses_krea2_model:
+                if use_krea2_reference:
                     grounding_image = source.out(0)
-                if use_klein_reference:
+                if use_flux2_reference:
                     # Klein's native ReferenceLatent is the clean source image,
                     # not the transformed target canvas with empty borders.
                     spatial_reference_image = source.out(0)
@@ -226,7 +235,7 @@ class NO8DGenerate:
                     # simply reconstructs the old pixels despite a cleared
                     # local target.
                     grounding_image = spatial_reference_image
-            if uses_krea2_model:
+            if use_krea2_reference:
                 grounded = self._krea2_grounded_conditioning(
                     graph,
                     prompt,
@@ -257,7 +266,7 @@ class NO8DGenerate:
                     scheduler=scheduler,
                     seed=seed,
                     denoise=denoise,
-                    use_reference=use_klein_reference,
+                    use_reference=use_flux2_reference,
                     use_krea2_reference=use_krea2_reference,
                     reference_pixels=spatial_reference_image,
                     krea2_ref_boost=1.0,
@@ -295,11 +304,11 @@ class NO8DGenerate:
                     scheduler=scheduler,
                     seed=seed,
                     denoise=denoise,
-                    use_reference=use_klein_reference,
+                    use_reference=use_flux2_reference,
                     use_krea2_reference=use_krea2_reference,
                 )
                 output_mask = None
-            elif use_krea2_reference or use_klein_reference:
+            elif use_krea2_reference or use_flux2_reference:
                 generated_image = self._sample_resized_region(
                     graph=graph,
                     pixels=encode_image,
@@ -316,7 +325,7 @@ class NO8DGenerate:
                     scheduler=scheduler,
                     seed=seed,
                     denoise=denoise,
-                    use_reference=use_klein_reference,
+                    use_reference=use_flux2_reference,
                     use_krea2_reference=use_krea2_reference,
                     reference_pixels=spatial_reference_image,
                     krea2_ref_boost=1.0,
@@ -1001,87 +1010,6 @@ class NO8DGenerate:
                 image=image,
             )
         return grounded_positive.out(0), grounded_negative.out(0)
-
-    @staticmethod
-    def _uses_flux2_klein_reference(prompt, model):
-        """Detect Klein from active model-loader fields, not saved UI state."""
-        return NO8DGenerate._model_loader_branch_contains(
-            prompt, model, "flux2klein",
-        )
-
-    @staticmethod
-    def _uses_krea2_model(prompt, model):
-        """Detect Krea2 from active model-loader fields, not LoRA history."""
-        return NO8DGenerate._model_loader_branch_contains(
-            prompt, model, "krea2",
-        )
-
-    @staticmethod
-    def _model_loader_branch_contains(prompt, model, marker):
-        """Search only fields that select the base diffusion architecture.
-
-        UI nodes may serialize disabled LoRAs, picker history, titles, and other
-        inactive text into the API prompt. Searching the whole node JSON makes
-        a Klein loader look like Krea2 merely because a disabled Krea2 LoRA is
-        still listed in its stack. Model-family routing must follow the active
-        UNet/checkpoint filename instead.
-        """
-        if not isinstance(prompt, dict):
-            return False
-        if not isinstance(model, (list, tuple)) or len(model) != 2:
-            return False
-
-        marker = "".join(character for character in marker.lower() if character.isalnum())
-        model_name_keys = {
-            "unetname",
-            "ckptname",
-            "checkpointname",
-            "modelname",
-            "modelpath",
-            "diffusionmodel",
-            "diffusionmodelname",
-        }
-        pending = [str(model[0])]
-        visited = set()
-        while pending:
-            node_id = pending.pop()
-            if node_id in visited:
-                continue
-            visited.add(node_id)
-            node = prompt.get(node_id)
-            if node is None:
-                try:
-                    node = prompt.get(int(node_id))
-                except (TypeError, ValueError):
-                    node = None
-            if not isinstance(node, dict):
-                continue
-
-            class_type = str(node.get("class_type") or "")
-            compact_class = "".join(
-                character for character in class_type.lower()
-                if character.isalnum()
-            )
-            if marker in compact_class and "loader" in compact_class:
-                return True
-
-            for key, value in (node.get("inputs") or {}).items():
-                compact_key = "".join(
-                    character for character in str(key).lower()
-                    if character.isalnum()
-                )
-                if compact_key in model_name_keys and isinstance(value, str):
-                    compact_value = "".join(
-                        character for character in value.lower()
-                        if character.isalnum()
-                    )
-                    if marker in compact_value:
-                        return True
-                if isinstance(value, (list, tuple)) and len(value) == 2:
-                    upstream_id = str(value[0])
-                    if upstream_id not in visited:
-                        pending.append(upstream_id)
-        return False
 
     @staticmethod
     def _regional_outpaint_conditioning(graph, conditioning, outpaint_mask):

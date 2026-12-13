@@ -4,6 +4,7 @@ import json
 import sys
 import types
 import unittest
+from unittest import mock
 
 import cv2
 import torch
@@ -23,6 +24,13 @@ def invoke(node_name, *args, **kwargs):
 
 
 class NodeRegistrationTests(unittest.TestCase):
+    def test_missing_opencv_is_reported_when_processing_not_at_registration(self):
+        helpers = importlib.import_module(f"{PACKAGE}._tiled_reference_helpers")
+        with mock.patch.object(helpers, "cv2", None):
+            self.assertEqual(len(module.NODE_CLASS_MAPPINGS), 6)
+            with self.assertRaisesRegex(RuntimeError, "requirements-tiled.txt"):
+                invoke("NO8DRefTileSplit", torch.zeros(1, 8, 8, 3), 2048, 1536, 0)
+
     def test_six_nodes_are_registered(self):
         self.assertEqual(
             set(module.NODE_CLASS_MAPPINGS),

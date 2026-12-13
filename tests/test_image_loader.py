@@ -9,12 +9,52 @@ import numpy as np
 
 
 class ImageLoaderSelectionTests(unittest.TestCase):
+    def test_target_resolution_and_crop_multiple_determine_final_size_together(self):
+        with TemporaryDirectory() as directory:
+            base = Path(directory)
+            Image.new("RGB", (353, 500)).save(base / "portrait.png")
+            Image.new("RGB", (500, 353)).save(base / "landscape.png")
+            refs = '[{"name":"portrait.png"},{"name":"landscape.png"}]'
+            with patch.object(image_loader, "_base_directory", return_value=base):
+                images, widths, heights = image_loader.NO8DLoadImages().load(
+                    output_files=refs, crop_multiple="32", output_resolution="4mp",
+                )
+        self.assertEqual(widths, [1728, 2304])
+        self.assertEqual(heights, [2304, 1728])
+        self.assertEqual([tuple(image.shape[1:3]) for image in images], list(zip(heights, widths)))
+
+    def test_resolution_presets_return_dimensions_in_image_order(self):
+        node = image_loader.NO8DLoadImages()
+        options = node.INPUT_TYPES()["optional"]["output_resolution"][0]
+        self.assertEqual(options, ["original", "1mp", "2mp", "4mp", "8mp", "16mp"])
+        with TemporaryDirectory() as directory:
+            base = Path(directory)
+            Image.new("RGB", (16, 8)).save(base / "landscape.png")
+            Image.new("RGB", (8, 16)).save(base / "portrait.png")
+            Image.new("RGB", (1200, 1200)).save(base / "large.png")
+            refs = '[{"name":"landscape.png"},{"name":"portrait.png"}]'
+            with patch.object(image_loader, "_base_directory", return_value=base):
+                for index, option in enumerate(options[1:]):
+                    with self.subTest(option=option):
+                        images, widths, heights = node.load(output_files=refs, output_resolution=option)
+                        self.assertEqual(widths, heights[::-1])
+                        self.assertEqual(list(zip(heights, widths)), [tuple(image.shape[1:3]) for image in images])
+                        self.assertAlmostEqual(widths[0] / heights[0], 2, delta=0.003)
+                        self.assertAlmostEqual(widths[0] * heights[0] / (2**index * 1_000_000), 1, delta=0.002)
+                        del images
+                _, widths, heights = node.load(output_files='[{"name":"large.png"}]', output_resolution="1mp")
+                self.assertEqual((widths, heights), ([1000], [1000]))
+                _, widths, heights = node.load(output_files=refs, crop_multiple="64", output_resolution="1mp")
+                self.assertEqual(widths, heights[::-1])
+                self.assertTrue(all(value % 64 == 0 for value in widths + heights))
+                self.assertNotEqual(node.IS_CHANGED(output_files=refs), node.IS_CHANGED(output_files=refs, output_resolution="1mp"))
+
     def test_no_selection_returns_an_empty_output_list(self):
         result = image_loader.NO8DLoadImages().load(
             '[{"name":"available.png"}]',
             "[]",
         )
-        self.assertEqual(result, ([],))
+        self.assertEqual(result, ([], [], []))
 
     def test_execution_loads_only_explicit_output_refs(self):
         with TemporaryDirectory() as directory:
@@ -22,7 +62,7 @@ class ImageLoaderSelectionTests(unittest.TestCase):
             Image.new("RGB", (2, 2), "red").save(base / "selected-a.png")
             Image.new("RGB", (2, 2), "blue").save(base / "selected-b.png")
             with patch.object(image_loader, "_base_directory", return_value=base):
-                images, = image_loader.NO8DLoadImages().load(
+                images, _, _ = image_loader.NO8DLoadImages().load(
                     '[{"name":"unselected-and-missing.png"}]',
                     '[{"name":"selected-a.png"},{"name":"selected-b.png"}]',
                 )
@@ -41,7 +81,7 @@ class ImageLoaderSelectionTests(unittest.TestCase):
             base = Path(directory)
             Image.new("RGB", (19, 17), "red").save(base / "source.png")
             with patch.object(image_loader, "_base_directory", return_value=base):
-                images, = image_loader.NO8DLoadImages().load(
+                images, _, _ = image_loader.NO8DLoadImages().load(
                     "[]", '[{"name":"source.png"}]'
                 )
         self.assertEqual(tuple(images[0].shape[1:3]), (17, 19))
@@ -55,7 +95,7 @@ class ImageLoaderSelectionTests(unittest.TestCase):
             with patch.object(image_loader, "_base_directory", return_value=base), patch.object(
                 image_loader, "_upscale_for_crop", side_effect=lambda image: image
             ):
-                images, = image_loader.NO8DLoadImages().load(
+                images, _, _ = image_loader.NO8DLoadImages().load(
                     "[]", '[{"name":"source.png"}]', "8"
                 )
         image = images[0]
@@ -118,7 +158,7 @@ class ImageLoaderSelectionTests(unittest.TestCase):
             base = Path(directory)
             Image.new("RGB", (32, 63), "red").save(base / "source.png")
             with patch.object(image_loader, "_base_directory", return_value=base):
-                images, = image_loader.NO8DLoadImages().load(
+                images, _, _ = image_loader.NO8DLoadImages().load(
                     "[]", '[{"name":"source.png"}]', "64"
                 )
         height, width = images[0].shape[1:3]

@@ -1,10 +1,9 @@
 """MiniMax H3 tile nodes for classic ComfyUI registration."""
 from __future__ import annotations
 import math
-import cv2
 import numpy as np
 import torch
-from ._tiled_reference_helpers import COLOR_METHODS, align_image, axis_blend, match_colors, tile_plan
+from ._tiled_reference_helpers import COLOR_METHODS, align_image, axis_blend, cv2, match_colors, require_opencv, tile_plan
 
 def _image(value, who, *, batch=True):
     if not isinstance(value, torch.Tensor) or value.ndim != 4 or value.shape[-1] != 3:
@@ -28,6 +27,7 @@ class NO8DRefTileSplit:
     def INPUT_TYPES(cls):
         return {"required": {"image": ("IMAGE",), "output_long_edge": ("INT", {"default": 3072, "min": 2048, "max": 12800, "step": 256}), "tile_size": ("INT", {"default": 3072, "min": 1536, "max": 4096, "step": 256}), "seed": ("INT", {"default": 833914818116436, "min": 0, "max": 0xffffffffffffffff, "control_after_generate": True})}}
     def split(self, image, output_long_edge, tile_size, seed):
+        require_opencv()
         def first(value):
             return value[0] if isinstance(value, (list, tuple)) else value
         images = list(image) if isinstance(image, (list, tuple)) else [image]
@@ -51,6 +51,7 @@ class NO8DRefTilePrepare:
     @classmethod
     def INPUT_TYPES(cls): return {"required": {"tile": ("IMAGE",), "vision_size": (["tile", "1024", "1280", "1536", "1792", "2048"], {"default": "1024"})}}
     def prepare(self, tile, vision_size="1024"):
+        require_opencv()
         tile = _image(tile, "NO8D Ref Tile Prepare", batch=False)
         ref = tile[0].detach().cpu().float().numpy(); h, w = ref.shape[:2]; prepared = ref
         if vision_size != "tile":
@@ -77,6 +78,7 @@ class NO8DRefTileAlign:
     @classmethod
     def INPUT_TYPES(cls): return {"required": {"generated": ("IMAGE",), "reference": ("IMAGE",)}}
     def align(self, generated, reference):
+        require_opencv()
         generated, reference = _image(generated, "NO8D Ref Tile Align"), _image(reference, "NO8D Ref Tile Align")
         if generated.shape[0] != 1 or reference.shape[0] != 1: raise ValueError("Tile Align expects one frame.")
         ref, frame = reference[0].detach().cpu().float().numpy(), generated[0].detach().cpu().float().numpy()
@@ -89,6 +91,7 @@ class NO8DRefTileColorMatch:
     @classmethod
     def INPUT_TYPES(cls): return {"required": {"image": ("IMAGE",), "reference": ("IMAGE",), "method": (COLOR_METHODS, {"default": "none"})}}
     def match(self, image, reference, method):
+        require_opencv()
         image, reference = _image(image, "NO8D Ref Tile Color Match"), _image(reference, "NO8D Ref Tile Color Match")
         if image.shape[0] != 1 or reference.shape[0] != 1: raise ValueError("Color Match expects one frame.")
         frame, guide = image[0].detach().cpu().float().numpy(), reference[0].detach().cpu().float().numpy()

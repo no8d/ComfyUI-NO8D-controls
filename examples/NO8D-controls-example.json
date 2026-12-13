@@ -35,7 +35,7 @@
         "Node name for S&R": "VAELoader"
       },
       "widgets_values": [
-        "qwen_image_vae.safetensors"
+        "qwenImageVAESharpKrea2_sharpFp32.safetensors"
       ]
     },
     {
@@ -68,13 +68,6 @@
         "Node name for S&R": "CLIPLoader",
         "cnr_id": "comfy-core",
         "ver": "0.8.2",
-        "models": [
-          {
-            "name": "qwen_3_8b_fp8mixed.safetensors",
-            "url": "https://huggingface.co/Comfy-Org/flux2-klein-9B/resolve/main/split_files/text_encoders/qwen_3_8b_fp8mixed.safetensors",
-            "directory": "text_encoders"
-          }
-        ],
         "enableTabs": false,
         "tabWidth": 65,
         "tabXOffset": 10,
@@ -89,7 +82,7 @@
         }
       },
       "widgets_values": [
-        "qwen3vl_4b_fp8_scaled.safetensors",
+        "qwen3vl_4b_int8_convrot.safetensors",
         "krea2",
         "default"
       ]
@@ -470,44 +463,6 @@
       "bgcolor": "#353"
     },
     {
-      "id": 1154,
-      "type": "Label (rgthree)",
-      "pos": [
-        -23830,
-        -730
-      ],
-      "size": [
-        2432.8125,
-        240
-      ],
-      "flags": {
-        "pinned": true,
-        "allow_interaction": false
-      },
-      "order": 4,
-      "mode": 0,
-      "inputs": [],
-      "outputs": [],
-      "title": "🥸 NO8D-Controls ✨",
-      "properties": {
-        "fontSize": 240,
-        "fontFamily": "Arial",
-        "fontColor": "orange",
-        "textAlign": "left",
-        "backgroundColor": "transparent",
-        "padding": 0,
-        "borderRadius": 0,
-        "angle": 0,
-        "ue_properties": {
-          "widget_ue_connectable": {},
-          "version": "7.8",
-          "input_ue_unconnectable": {}
-        }
-      },
-      "color": "#fff0",
-      "bgcolor": "#fff0"
-    },
-    {
       "id": 1407,
       "type": "NO8DBatchPromptPlus",
       "pos": [
@@ -547,7 +502,7 @@
         "Node name for S&R": "NO8DBatchPromptPlus"
       },
       "widgets_values": [
-        "Natural language",
+        "Krea2",
         "Auto",
         "Auto",
         "Standard",
@@ -752,7 +707,7 @@
       "outputs": [],
       "properties": {},
       "widgets_values": [
-        "## [If you want to know more, you're welcome to join my community](https://patreon.com/no8d?utm_medium=unknown&utm_source=join_link&utm_campaign=creatorshare_creator&utm_content=copyLink)"
+        "## [If you want to know more, you're welcome to join my community](https://patreon.com/no8d?utm_medium=unknown&utm_source=join_link&utm_campaign=creatorshare_creator&utm_content=copyLink)\n\nBefore running: select your installed MODEL / CLIP / VAE files. Choose an input image and configure a prompt API, or mute Static Prompt and type a prompt in Prompt View for local-only generation."
       ],
       "color": "#232",
       "bgcolor": "#353"

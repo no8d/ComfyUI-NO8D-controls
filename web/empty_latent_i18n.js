@@ -1,5 +1,5 @@
 import { app } from "../../scripts/app.js";
-import { no8dLocale, t } from "./no8d_i18n.js";
+import { no8dLocale, onLocaleChange, t } from "./no8d_i18n.js";
 
 const NODE_NAME = "NO8DEmptyLatent";
 const LEGACY_MODEL_TYPES = new Set([
@@ -58,8 +58,13 @@ function migrateLegacyWidgetValues(info) {
         invertRatio,
         manualShortSide,
         manualLongSide,
-        batchSize,
+        batchSize ?? 1,
     ];
+    if (info.widgets_values_named) {
+        const names = ["aspect_ratio", "short_side", "invert_ratio", "manual_short_side", "manual_long_side", "batch_size"];
+        Object.assign(info.widgets_values_named, Object.fromEntries(names.map((name, index) => [name, info.widgets_values[index]])));
+        for (const name of ["model_type", "manual_width", "manual_height"]) delete info.widgets_values_named[name];
+    }
 }
 
 function applySlotLabels(slots) {
@@ -104,14 +109,18 @@ app.registerExtension({
     async setup() {
         activeLocale = no8dLocale();
         setTimeout(() => applyAllLabelsIfNeeded(true), 500);
-        window.addEventListener("storage", () => applyAllLabelsIfNeeded(true));
-        window.addEventListener("languagechange", () => applyAllLabelsIfNeeded(true));
+        onLocaleChange(() => applyAllLabelsIfNeeded(true));
     },
     async nodeCreated(node) {
         applyLabels(node);
     },
     async beforeRegisterNodeDef(nodeType, nodeData) {
         if (nodeData.name !== NODE_NAME) return;
+        const configure = nodeType.prototype.configure;
+        nodeType.prototype.configure = function () {
+            migrateLegacyWidgetValues(arguments[0]);
+            return configure.apply(this, arguments);
+        };
         const onCreated = nodeType.prototype.onNodeCreated;
         nodeType.prototype.onNodeCreated = function () {
             if (onCreated) onCreated.apply(this, arguments);
@@ -119,7 +128,6 @@ app.registerExtension({
         };
         const onConfigure = nodeType.prototype.onConfigure;
         nodeType.prototype.onConfigure = function () {
-            migrateLegacyWidgetValues(arguments[0]);
             if (onConfigure) onConfigure.apply(this, arguments);
             setTimeout(() => applyLabels(this), 0);
         };

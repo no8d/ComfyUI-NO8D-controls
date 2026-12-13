@@ -144,7 +144,7 @@ class DynamicPromptTests(unittest.TestCase):
 
     def test_json_transport_repairs_incomplete_response_once(self):
         calls = ["{\"opening_description\":", '{"opening_description":"ok"}']
-        with mock.patch.object(dynamic._shared, "_chat_completion", side_effect=calls) as completion:
+        with mock.patch.object(dynamic._transport, "_chat_completion", side_effect=calls) as completion:
             value, raw, _ = dynamic._call_json(
                 base_url="https://example.com/v1",
                 api_key="key",

@@ -23,7 +23,7 @@ function loadGenerateHelpers(app) {
         "registerBypassElement",
         "wrapBypassRefresh",
         "requestAnimationFrame",
-        `${canvasSource}\n${source}\nreturn { applyGeneratePreview, NO8DGenerateCanvasWidget, setCursorDirty, setDirty };`,
+        `${canvasSource}\n${source}\nreturn { applyGeneratePreview, NO8DGenerateCanvasWidget, hideToolbarWidgets, setCursorDirty, setDirty };`,
     );
     return factory(
         app,
@@ -64,6 +64,11 @@ const app = {
     registerExtension: () => {},
 };
 const helpers = loadGenerateHelpers(app);
+const toolbarWidgets = ["steps", "cfg", "sampler_name", "scheduler", "denoise", "mask_feather"]
+    .map((name) => ({ name, type: "number", value: 1 }));
+helpers.hideToolbarWidgets({ widgets: toolbarWidgets });
+assert.ok(toolbarWidgets.every((widget) => widget.type === "hidden" && widget.serialize),
+    "toolbar values remain serializable without creating converted-widget input rows");
 
 helpers.setDirty();
 assert.deepEqual(drawCalls, ["draw"], "dirty graph refreshes the Nodes2.0 legacy canvas bridge");
@@ -138,7 +143,7 @@ assert.equal(editor.style.left, "15px");
 assert.equal(editor.style.top, "75px", "tool editor uses the actual Vue widget origin");
 assert.equal(editor.style.transform, "scale(0.5)");
 globalThis.LiteGraph = { vueNodesMode: true };
-assert.equal(hoverWidget.computeLayoutSize().maxHeight, 360, "Vue bridge height has a finite bound");
+assert.ok(hoverWidget.computeLayoutSize().maxHeight > 1500, "the canvas can fill a tall Nodes 2.0 node");
 delete globalThis.LiteGraph;
 assert.equal(vueCanvas.hasListener("pointermove"), true);
 hoverWidget.dispose();

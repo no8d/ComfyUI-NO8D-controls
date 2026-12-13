@@ -163,6 +163,7 @@ def _krea2_edit_forward(
     ref_boost=1.0,
     source_native=False,
 ):
+    transformer_options = transformer_options.copy()
     patch = model.patch
     temporal = target.ndim == 5
     if temporal:
@@ -250,6 +251,14 @@ def _krea2_edit_forward(
             combined.device,
         ),
     ), dim=1)
+    for patch_fn in transformer_options.get("patches", {}).get("post_input", []):
+        values = patch_fn({
+            "img": combined[:, text_length:], "txt": combined[:, :text_length],
+            "img_ids": positions[:, text_length:], "txt_ids": positions[:, :text_length],
+            "transformer_options": transformer_options,
+        })
+        combined = torch.cat((values["txt"], values["img"]), dim=1)
+        positions = torch.cat((values["txt_ids"], values["img_ids"]), dim=1)
     frequencies = model.pe_embedder(positions)
     attention_bias = _reference_attention_bias(
         ref_boost,
@@ -259,7 +268,11 @@ def _krea2_edit_forward(
         combined.device,
         combined.dtype,
     )
-    for block in model.blocks:
+    transformer_options["total_blocks"] = len(model.blocks)
+    transformer_options["block_type"] = "single"
+    transformer_options["img_slice"] = [text_length, combined.shape[1]]
+    for index, block in enumerate(model.blocks):
+        transformer_options["block_index"] = index
         combined = block(
             combined,
             time_vector,
@@ -329,8 +342,16 @@ class NO8DKrea2ReferenceModel:
     ):
         patched = model.clone()
         source = model.model.process_latent_in(source_latent["samples"])
-        pixel_cache = {}
         model_wrapper = model.model
+
+        def sample_wrapper(executor, *args, **kwargs):
+            options = executor.class_obj.model_options
+            original = options["transformer_options"]
+            options["transformer_options"] = {**original, "no8d_krea2_pixel_cache": {}}
+            try:
+                return executor(*args, **kwargs)
+            finally:
+                options["transformer_options"] = original
 
         def wrapper(executor, target, timesteps, context, *args, **kwargs):
             transformer_options = kwargs.pop("transformer_options", None)
@@ -353,7 +374,7 @@ class NO8DKrea2ReferenceModel:
                         vae,
                         latent_height,
                         latent_width,
-                        pixel_cache,
+                        transformer_options.get("no8d_krea2_pixel_cache", {}),
                     )
                 )
                 source_native = True
@@ -370,6 +391,12 @@ class NO8DKrea2ReferenceModel:
 
         transformer_options = patched.model_options.setdefault(
             "transformer_options", {},
+        )
+        comfy.patcher_extension.add_wrapper_with_key(
+            comfy.patcher_extension.WrappersMP.OUTER_SAMPLE,
+            "no8d_krea2_reference",
+            sample_wrapper,
+            transformer_options,
         )
         comfy.patcher_extension.add_wrapper_with_key(
             comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL,

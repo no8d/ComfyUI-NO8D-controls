@@ -31,7 +31,6 @@ except ImportError:
 
 
 _ROOT = Path(__file__).resolve().parent
-_BUILTIN_LIBRARY_DIR = _ROOT / "data" / "krea_style_libraries"
 _API_PREFIX = "/no8d/krea-style-selector"
 _CATEGORIES = ("写实摄影", "动漫插图", "手绘艺术", "数字艺术")
 _DEFAULT_USER_CATEGORY = "全部"
@@ -626,21 +625,16 @@ def _parse_import(content: bytes, filename: str) -> list[dict]:
         text = content.decode("utf-8-sig", errors="replace")
         values = [[line] for line in text.splitlines()] if suffix == ".txt" else list(csv.reader(io.StringIO(text)))
         return _rows_from_values(values)
-    if suffix == ".xlsx":
-        openpyxl = _require_openpyxl()
-        workbook = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
-        sheet = workbook.active
-        return _rows_from_values([list(row) for row in sheet.iter_rows(values_only=True)])
     raise ValueError("Only TXT, CSV, and XLSX files are supported")
 
 
 def _parse_import_bundle(content: bytes, filename: str) -> tuple[list[dict], dict[int, tuple[bytes, str]], dict]:
-    rows = _parse_import(content, filename)
     if Path(filename).suffix.lower() != ".xlsx":
-        return rows, {}, {}
+        return _parse_import(content, filename), {}, {}
     openpyxl = _require_openpyxl()
     workbook = openpyxl.load_workbook(io.BytesIO(content), read_only=False, data_only=True)
     sheet = next((candidate for candidate in workbook.worksheets if candidate.title != "_NO8D_DATA"), workbook.active)
+    rows = _rows_from_values([list(row) for row in sheet.iter_rows(values_only=True)])
     previews = {}
     for image in getattr(sheet, "_images", []):
         anchor = getattr(image, "anchor", None)

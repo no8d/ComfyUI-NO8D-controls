@@ -7,6 +7,7 @@ import re
 import threading
 
 from . import prompt_plus as _shared
+from . import prompt_transport as _transport
 from .prompt_config import prompt_config_manager
 
 
@@ -39,7 +40,7 @@ _SHOT_FIELDS = ("start_seconds", "visual_progression", "camera_motion", "synchro
 
 
 def _normalize_duration(value):
-    duration = _shared._safe_int(value, 8)
+    duration = _transport._safe_int(value, 8)
     if not _DURATION_MIN <= duration <= _DURATION_MAX:
         raise ValueError(f"NO8D-Dynamic-Prompt: duration must be an integer from {_DURATION_MIN} to {_DURATION_MAX} seconds.")
     return duration
@@ -91,8 +92,8 @@ def _plan_schema():
 
 def _response_format(base_url, service_type, name, schema):
     if not (
-        _shared._supports_native_json_schema(base_url)
-        or _shared._uses_ollama_native(base_url, service_type)
+        _transport._supports_native_json_schema(base_url)
+        or _transport._uses_ollama_native(base_url, service_type)
     ):
         return None
     return {"type": "json_schema", "json_schema": {"name": name, "strict": True, "schema": schema}}
@@ -374,7 +375,7 @@ def _call_json(
     *, base_url, api_key, model, service_type, messages, temperature, max_tokens, seed, name, schema, label,
 ):
     response_format = _response_format(base_url, service_type, name, schema)
-    raw = _shared._chat_completion(
+    raw = _transport._chat_completion(
         base_url, api_key, model, messages, temperature, max_tokens, seed, service_type, response_format
     )
     try:
@@ -390,7 +391,7 @@ def _call_json(
                 ),
             },
         ]
-        repaired = _shared._chat_completion(
+        repaired = _transport._chat_completion(
             base_url, api_key, model, repair_messages, 0.0, max_tokens, seed, service_type, response_format
         )
         return _parse_object(repaired, f"repaired {label}"), repaired, response_format
@@ -426,16 +427,16 @@ class NO8DDynamicPrompt:
         payload = {
             "pipeline": _PIPELINE_VERSION,
             "duration": _normalize_duration(duration),
-            "shot_count": _shared._safe_int(shot_count, 0),
+            "shot_count": _transport._safe_int(shot_count, 0),
             "style": _shared._normalize_style_preset(style_preset),
-            "seed": _shared._safe_int(seed, 0),
+            "seed": _transport._safe_int(seed, 0),
             "intent": str(extra_rules or "").strip(),
             "images": _shared._images_to_hashes(images),
             "service": service.get("id"),
             "base_url": service.get("base_url", ""),
             "text_model": model_cfg.get("name", ""),
             "vision_model": service.get("vision_model", ""),
-            "api_key": _shared._api_key_fingerprint(service.get("api_key", "")),
+            "api_key": _transport._api_key_fingerprint(service.get("api_key", "")),
             "links": _shared._linked_inputs_signature(prompt, unique_id, ("images",)),
         }
         return hashlib.sha1(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
@@ -458,7 +459,7 @@ class NO8DDynamicPrompt:
         service_type = service.get("type", "openai_compatible")
         text_model = str(model_cfg.get("name", "") or "").strip()
         vision_model = str(service.get("vision_model", "") or text_model).strip()
-        temperature = _shared._safe_float(model_cfg.get("temperature"), 0.7)
+        temperature = _transport._safe_float(model_cfg.get("temperature"), 0.7)
         mode = "I2VA" if image_data_url else "T2VA"
         cache_payload = {
             "pipeline": _PIPELINE_VERSION,
@@ -473,7 +474,7 @@ class NO8DDynamicPrompt:
             "base_url": base_url,
             "text_model": text_model,
             "vision_model": vision_model,
-            "api_key": _shared._api_key_fingerprint(api_key),
+            "api_key": _transport._api_key_fingerprint(api_key),
         }
         cache_key = hashlib.sha1(json.dumps(cache_payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
         cached = self._cache_get(cache_key)
@@ -573,7 +574,7 @@ class NO8DDynamicPrompt:
 
     def run(self, duration=8, shot_count=0, style_preset="自行判断", seed=0, extra_rules="", images=None, prompt=None, unique_id=None):
         duration = _normalize_duration(duration)
-        shot_count = max(0, min(6, _shared._safe_int(shot_count, 0)))
+        shot_count = max(0, min(6, _transport._safe_int(shot_count, 0)))
         style_preset = _shared._normalize_style_preset(style_preset)
         user_intent = str(extra_rules or "").strip()
         encoded = _shared._images_to_data_urls(images)
@@ -581,7 +582,7 @@ class NO8DDynamicPrompt:
             return ([],)
         service, model_cfg = prompt_config_manager.current_service()
         items = encoded or [("", "")]
-        base_seed = _shared._safe_int(seed, 0)
+        base_seed = _transport._safe_int(seed, 0)
         results = []
         for index, (image_data_url, image_hash) in enumerate(items):
             effective_seed = base_seed + index if base_seed else 0

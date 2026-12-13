@@ -1,21 +1,24 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { no8dLocale, t } from "./no8d_i18n.js";
+import { no8dLocale, onLocaleChange, t } from "./no8d_i18n.js";
 import { refreshBypassElements, registerBypassElement, wrapBypassRefresh } from "./no8d_bypass.js";
 
 const NODE_CLASS = "NO8DLoadImages";
-const HIDDEN_WIDGETS = new Set(["image_files", "output_files", "crop_multiple"]);
+const HIDDEN_WIDGETS = new Set(["image_files", "output_files"]);
 const INTERNAL_WIDGET_DEFAULTS = {
     image_files: "[]",
     output_files: "[]",
-    crop_multiple: "none",
 };
 const DEPRECATED_WIDGETS = new Set(["output_all"]);
 const WIDGET_LABELS = {
     image_files: "imageLoaderFiles",
+    crop_multiple: "imageLoaderCropMultiple",
+    output_resolution: "imageLoaderResolution",
 };
 const SLOT_LABELS = {
     images: "imageLoaderImages",
+    width: "imageLoaderWidth",
+    height: "imageLoaderHeight",
 };
 const LOADER_MIN_WIDTH = 390;
 const LOADER_MIN_HEIGHT = 180;
@@ -69,15 +72,6 @@ function imageWidget(node) {
 
 function outputWidget(node) {
     return (node.widgets || []).find((widget) => widget.name === "output_files");
-}
-
-function cropMultipleWidget(node) {
-    return (node.widgets || []).find((widget) => widget.name === "crop_multiple");
-}
-
-function normalizeCropMultiple(value) {
-    const text = String(value ?? "none").trim().toLowerCase();
-    return ["8", "16", "32", "64"].includes(text) ? text : "none";
 }
 
 function ensureInternalWidgets(node) {
@@ -704,28 +698,6 @@ function makeIconButton(label, icon, onClick) {
     return button;
 }
 
-function updateCropSelect(node) {
-    const select = node?._no8dImageLoaderEls?.cropSelect;
-    if (!select) return;
-    const value = normalizeCropMultiple(cropMultipleWidget(node)?.value);
-    const options = [
-        ["none", t("imageLoaderCropNone")],
-        ["8", `8 ${t("imageLoaderCropMultipleSuffix")}`],
-        ["16", `16 ${t("imageLoaderCropMultipleSuffix")}`],
-        ["32", `32 ${t("imageLoaderCropMultipleSuffix")}`],
-        ["64", `64 ${t("imageLoaderCropMultipleSuffix")}`],
-    ];
-    select.replaceChildren(...options.map(([optionValue, label]) => {
-        const option = document.createElement("option");
-        option.value = optionValue;
-        option.textContent = label;
-        return option;
-    }));
-    select.value = value;
-    select.title = t("imageLoaderCropMultipleTitle");
-    select.setAttribute("aria-label", t("imageLoaderCropMultipleTitle"));
-}
-
 function makeUi(node) {
     ensureStyleSheet();
     const root = document.createElement("div");
@@ -764,7 +736,7 @@ function makeUi(node) {
     const row = document.createElement("div");
     row.style.cssText = [
         "display:grid",
-        "grid-template-columns:36px minmax(0, 1fr) minmax(108px, auto) 36px",
+        "grid-template-columns:36px minmax(0, 1fr) 36px",
         "align-items:center",
         "column-gap:5px",
         "row-gap:10px",
@@ -787,30 +759,6 @@ function makeUi(node) {
 
     const maxSize = makeIconButton(t("imageLoaderMaxThumbSize"), maxIcon, () => toggleMaxThumbSize(node));
     maxSize.style.borderColor = "#2563eb";
-
-    const cropSelect = document.createElement("select");
-    cropSelect.style.cssText = [
-        "height:32px",
-        "min-width:108px",
-        "max-width:150px",
-        "padding:0 6px",
-        "border:1px solid #4b5563",
-        "border-radius:6px",
-        "background:#2b2b2b",
-        "color:#d1d5db",
-        "box-sizing:border-box",
-    ].join(";");
-    cropSelect.addEventListener("pointerdown", (event) => event.stopPropagation());
-    cropSelect.addEventListener("change", () => {
-        ensureInternalWidgets(node);
-        const widget = cropMultipleWidget(node);
-        if (!widget) return;
-        widget.value = normalizeCropMultiple(cropSelect.value);
-        widget.callback?.(widget.value);
-        node.graph?.change?.();
-        node.graph?.setDirtyCanvas?.(true, true);
-        app?.canvas?.setDirty?.(true, true);
-    });
 
     const sizeLabel = document.createElement("div");
     sizeLabel.style.cssText = "color:#cbd5e1; white-space:nowrap; font-weight:600; flex:0 0 auto;";
@@ -853,7 +801,7 @@ function makeUi(node) {
         "box-sizing:border-box",
     ].join(";");
     sizeControl.append(sizeLabel, sizeRange);
-    row.append(load, sizeControl, cropSelect, maxSize, input);
+    row.append(load, sizeControl, maxSize, input);
 
     const preview = document.createElement("div");
     preview.className = "no8d-image-loader-preview";
@@ -1034,8 +982,7 @@ function makeUi(node) {
     footer.append(status, details);
 
     panel.append(row, preview, footer);
-    node._no8dImageLoaderEls = { root, panel, load, maxSize, cropSelect, status, sizeLabel, sizeRange, preview, details, selectionBox };
-    updateCropSelect(node);
+    node._no8dImageLoaderEls = { root, panel, load, maxSize, status, sizeLabel, sizeRange, preview, details, selectionBox };
     return root;
 }
 
@@ -1083,7 +1030,6 @@ function renderLoader(node) {
     els.maxSize.setAttribute("aria-label", t("imageLoaderMaxThumbSize"));
     els.preview.title = t("imageLoaderPasteHint");
     els.sizeLabel.textContent = t("imageLoaderThumbSize");
-    updateCropSelect(node);
     if (Number(els.sizeRange.value) !== size) {
         els.sizeRange.value = String(size);
     }
@@ -1240,8 +1186,7 @@ app.registerExtension({
     async setup() {
         activeLocale = no8dLocale();
         setTimeout(() => applyAllLabelsIfNeeded(true), 500);
-        window.addEventListener("storage", () => applyAllLabelsIfNeeded(true));
-        window.addEventListener("languagechange", () => applyAllLabelsIfNeeded(true));
+        onLocaleChange(() => applyAllLabelsIfNeeded(true));
     },
     async nodeCreated(node) {
         if (nodeClass(node) !== NODE_CLASS) return;
@@ -1269,6 +1214,10 @@ app.registerExtension({
         const onConfigure = nodeType.prototype.onConfigure;
         nodeType.prototype.onConfigure = function () {
             onConfigure?.apply(this, arguments);
+            for (const name of ["width", "height"]) {
+                if (this.outputs.some((slot) => slot.name === name)) continue;
+                this.addOutput(name, "INT", { shape: this.outputs[0]?.shape, localized_name: t(SLOT_LABELS[name]) });
+            }
             setTimeout(() => {
                 installLoaderUi(this);
                 applyLabels(this);

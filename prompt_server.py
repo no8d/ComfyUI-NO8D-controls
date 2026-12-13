@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import urllib.error
 import urllib.request
@@ -12,37 +13,13 @@ except Exception:
     PromptServer = None
 
 from .prompt_config import prompt_config_manager
-from .prompt_provider import configure_chat_payload
-
-
-def _clean_key(value):
-    return str(value or "").strip().strip('"').strip("'").replace("\n", "").replace("\r", "").replace("\t", "")
-
-
-def _models_endpoint_from_base_url(base_url):
-    url = str(base_url or "").strip().strip('"').strip("'").rstrip("/")
-    if not url:
-        return ""
-    for suffix in ("/chat/completions", "/completions", "/models"):
-        if url.endswith(suffix):
-            url = url[: -len(suffix)].rstrip("/")
-            break
-    if "api.openai.com" in url and "/v1" not in url:
-        url = url + "/v1"
-    return url + "/models"
-
-
-def _chat_endpoint_from_base_url(base_url):
-    url = str(base_url or "").strip().strip('"').strip("'").rstrip("/")
-    if not url:
-        return ""
-    for suffix in ("/chat/completions", "/completions", "/models"):
-        if url.endswith(suffix):
-            url = url[: -len(suffix)].rstrip("/")
-            break
-    if "api.openai.com" in url and "/v1" not in url:
-        url += "/v1"
-    return url + "/chat/completions"
+from .prompt_provider import (
+    chat_endpoint as _chat_endpoint_from_base_url,
+    clean_key as _clean_key,
+    configure_chat_payload,
+    models_endpoint as _models_endpoint_from_base_url,
+    ollama_base_url as _ollama_base_url,
+)
 
 
 def _selected_probe_models(service):
@@ -117,13 +94,6 @@ def _probe_chat_model(service, model):
         raise RuntimeError(_format_probe_error(model, exc.code, body)) from exc
     except urllib.error.URLError as exc:
         raise RuntimeError(f"{model}: 请求失败：{exc.reason}") from exc
-
-
-def _ollama_base_url(base_url):
-    url = str(base_url or "").strip().strip('"').strip("'").rstrip("/") or "http://localhost:11434"
-    if url.endswith("/v1"):
-        url = url[:-3].rstrip("/")
-    return url
 
 
 def _service_with_saved_key(service):
@@ -255,7 +225,7 @@ if PromptServer is not None and web is not None:
         try:
             data = await request.json()
             service = data.get("service") if isinstance(data, dict) else None
-            models = _fetch_model_names(service)
+            models = await asyncio.to_thread(_fetch_model_names, service)
             return web.json_response({"success": True, "models": models})
         except Exception as exc:
             return web.json_response({"success": False, "error": str(exc)}, status=400)
@@ -265,11 +235,11 @@ if PromptServer is not None and web is not None:
         try:
             data = await request.json()
             service = data.get("service") if isinstance(data, dict) else None
-            models = _fetch_model_names(service)
+            models = await asyncio.to_thread(_fetch_model_names, service)
             warnings = []
             for model in _selected_probe_models(service):
                 try:
-                    _probe_chat_model(service, model)
+                    await asyncio.to_thread(_probe_chat_model, service, model)
                 except Exception as exc:
                     warnings.append(str(exc))
             return web.json_response({

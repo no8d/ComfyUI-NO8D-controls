@@ -86,11 +86,16 @@ def _load_generate_module():
 GENERATE = _load_generate_module()
 
 
+def _model(family):
+    config = types.SimpleNamespace(unet_config={"image_model": family})
+    return types.SimpleNamespace(model=types.SimpleNamespace(model_config=config))
+
+
 class GenerateExpansionTests(unittest.TestCase):
     def setUp(self):
         self.node = GENERATE.NO8DGenerate()
         self.inputs = {
-            "model": ["model", 0],
+            "model": _model("sd"),
             "positive": ["positive", 0],
             "vae": ["vae", 0],
             "latent": ["latent", 0],
@@ -110,7 +115,7 @@ class GenerateExpansionTests(unittest.TestCase):
         return [node["class_type"] for node in result["expand"].values()]
 
     def use_klein_model(self):
-        self.inputs["model"] = ["10", 0]
+        self.inputs["model"] = _model("flux2")
         self.inputs["prompt"] = {
             "10": {
                 "class_type": "UNETLoader",
@@ -122,7 +127,7 @@ class GenerateExpansionTests(unittest.TestCase):
         }
 
     def use_krea2_model(self):
-        self.inputs["model"] = ["10", 0]
+        self.inputs["model"] = _model("krea2")
         self.inputs["prompt"] = {
             "10": {
                 "class_type": "UNETLoader",
@@ -132,7 +137,7 @@ class GenerateExpansionTests(unittest.TestCase):
         }
 
     def use_krea2_identity_model(self):
-        self.inputs["model"] = ["11", 0]
+        self.inputs["model"] = _model("krea2")
         self.inputs["prompt"] = {
             "10": {
                 "class_type": "UNETLoader",
@@ -214,7 +219,7 @@ class GenerateExpansionTests(unittest.TestCase):
         self.assertNotIn("EmptyFlux2LatentImage", classes)
 
     def test_disabled_krea_lora_record_does_not_misroute_klein_outpaint(self):
-        self.inputs["model"] = ["10", 0]
+        self.inputs["model"] = _model("flux2")
         self.inputs["prompt"] = {
             "10": {
                 "class_type": "NO8DLoraStack",
@@ -232,12 +237,6 @@ class GenerateExpansionTests(unittest.TestCase):
             "2": {"inputs": {"images": ["1", 0]}},
         }
 
-        self.assertTrue(self.node._uses_flux2_klein_reference(
-            self.inputs["prompt"], self.inputs["model"],
-        ))
-        self.assertFalse(self.node._uses_krea2_model(
-            self.inputs["prompt"], self.inputs["model"],
-        ))
         classes = self.expand_classes(
             '{"base_image_file":"base.png","mask_image_file":"mask.png",'
             '"mask_active":true,"outpaint_active":true,'
@@ -270,7 +269,7 @@ class GenerateExpansionTests(unittest.TestCase):
         self.assertEqual(classes.count("ImageCompositeMasked"), 1)
 
     def test_disabled_krea_edit_lora_does_not_disable_native_edit_reference(self):
-        self.inputs["model"] = ["10", 0]
+        self.inputs["model"] = _model("krea2")
         self.inputs["prompt"] = {
             "10": {
                 "class_type": "NO8DLoraStack",
@@ -292,7 +291,7 @@ class GenerateExpansionTests(unittest.TestCase):
         self.assertNotIn("DifferentialDiffusion", classes)
 
     def test_any_enabled_krea_edit_lora_uses_source_patch(self):
-        self.inputs["model"] = ["10", 0]
+        self.inputs["model"] = _model("krea2")
         self.inputs["prompt"] = {
             "10": {
                 "class_type": "NO8DLoraStack",
@@ -1077,23 +1076,13 @@ class GenerateExpansionTests(unittest.TestCase):
         self.assertNotIn("VAEEncodeForInpaint", classes)
         self.assertNotIn("ConditioningMultiply", classes)
 
-    def test_klein_detection_follows_model_loader_chain_only(self):
-        prompt = {
-            "20": {
-                "class_type": "LoraLoader",
-                "inputs": {"model": ["10", 0], "lora_name": "portrait.safetensors"},
-            },
-            "10": {
-                "class_type": "UNETLoader",
-                "inputs": {"unet_name": "flux-2-klein-base-9b.safetensors"},
-            },
-            "30": {
-                "class_type": "CLIPTextEncode",
-                "inputs": {"text": "a klein bottle"},
-            },
-        }
-        self.assertTrue(self.node._uses_flux2_klein_reference(prompt, ["20", 0]))
-        self.assertFalse(self.node._uses_flux2_klein_reference(prompt, ["30", 0]))
+    def test_model_family_uses_loaded_config_and_preserves_dynamic_model_link(self):
+        self.inputs["model"] = _model("krea2")
+        self.inputs["prompt"] = {"10": {"class_type": "UNETLoader", "inputs": {"unet_name": "renamed.safetensors"}}}
+        self.inputs["dynprompt"] = types.SimpleNamespace(get_node=lambda node_id: {"inputs": {"model": ["10", 0]}})
+        result = self.node.expand(canvas='{"base_image_file":"base.png","mask_image_file":"mask.png","mask_active":true}', **self.inputs)
+        patch = next(node for node in result["expand"].values() if node["class_type"] == "NO8DKrea2ReferenceModel")
+        self.assertEqual(patch["inputs"]["model"], ["10", 0])
 
     def test_outpaint_uses_cleared_native_inpaint_latent_without_blending_black_canvas(self):
         result = self.node.expand(
@@ -1779,6 +1768,8 @@ class GenerateExpansionTests(unittest.TestCase):
         self.assertIsInstance(result["result"][0], list)
 
     def test_manual_output_loads_the_approved_image_without_sampling(self):
+        self.inputs["model"] = None
+        self.assertEqual(self.node.check_lazy_status(model=None, canvas='{"manual_output_file":"output.png"}'), [])
         result = self.node.expand(
             canvas='{"manual_output_file":"no8d_generate/output.png"}',
             **self.inputs,
@@ -1791,6 +1782,16 @@ class GenerateExpansionTests(unittest.TestCase):
             "no8d_generate/output.png",
         )
         self.assertEqual(result["result"][0], ["1", 0])
+
+    def test_sampling_requests_the_loaded_model_lazily(self):
+        self.assertEqual(self.node.check_lazy_status(model=None, canvas="{}"), ["model"])
+        self.assertEqual(self.node.check_lazy_status(model=_model("krea2"), canvas="{}"), [])
+
+    def test_expansion_keeps_conditioning_and_latent_connections(self):
+        schema = self.node.INPUT_TYPES()
+        for name in ("positive", "vae", "latent"):
+            self.assertTrue(schema["required"][name][1]["rawLink"])
+        self.assertTrue(schema["optional"]["negative"][1]["rawLink"])
 
     def test_frontend_exposes_auto_and_manual_output_controls(self):
         source = (

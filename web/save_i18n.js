@@ -1,5 +1,5 @@
 import { app } from "../../scripts/app.js";
-import { no8dLocale, t } from "./no8d_i18n.js";
+import { no8dLocale, onLocaleChange, t } from "./no8d_i18n.js";
 import { passMouseToComfy, shouldPassMouseToComfy } from "./no8d_comfy_events.js";
 import { refreshBypassElements, registerBypassElement, wrapBypassRefresh } from "./no8d_bypass.js";
 
@@ -339,8 +339,7 @@ app.registerExtension({
     async setup() {
         activeLocale = no8dLocale();
         setTimeout(() => applyAllLabelsIfNeeded(true), 500);
-        window.addEventListener("storage", () => applyAllLabelsIfNeeded(true));
-        window.addEventListener("languagechange", () => applyAllLabelsIfNeeded(true));
+        onLocaleChange(() => applyAllLabelsIfNeeded(true));
     },
     async nodeCreated(node) {
         if (nodeClass(node) !== NODE_CLASS) return;

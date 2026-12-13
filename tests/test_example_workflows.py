@@ -13,6 +13,16 @@ WORKFLOWS = (
 
 
 class ExampleWorkflowTests(unittest.TestCase):
+    def test_examples_do_not_require_decorative_third_party_nodes(self):
+        for path in WORKFLOWS:
+            workflow = json.loads(path.read_text(encoding="utf-8"))
+            self.assertFalse(any(node["type"] == "Label (rgthree)" for node in workflow["nodes"]))
+
+    def test_static_prompt_example_uses_a_current_rule(self):
+        workflow = json.loads(WORKFLOWS[0].read_text(encoding="utf-8"))
+        node = next(node for node in workflow["nodes"] if node["type"] == "NO8DBatchPromptPlus")
+        self.assertEqual(node["widgets_values"][0], "Krea2")
+
     def test_links_reference_existing_nodes_and_matching_slots(self):
         for path in WORKFLOWS:
             with self.subTest(workflow=path.name):

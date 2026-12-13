@@ -28,6 +28,7 @@ _API_PREFIX = "/no8d-control/api"
 _THUMB_CACHE = {}
 _THUMB_CACHE_LIMIT = 512
 _CROP_MULTIPLES = (8, 16, 32, 64)
+_OUTPUT_RESOLUTIONS = {"original": None, "1mp": 1, "2mp": 2, "4mp": 4, "8mp": 8, "16mp": 16}
 _COMMON_ASPECT_RATIOS = (
     (1, 1),
     (4, 5), (5, 4),
@@ -120,10 +121,7 @@ def _normalize_crop_multiple(value):
     return multiple
 
 
-def _center_crop_to_multiple(image, multiple):
-    if multiple is None:
-        return image
-    width, height = image.size
+def _aligned_crop_size(width, height, multiple):
     candidates = []
     for ratio_width, ratio_height in _COMMON_ASPECT_RATIOS:
         ratio_scale_step = math.lcm(
@@ -150,6 +148,14 @@ def _center_crop_to_multiple(image, multiple):
             f"common aspect ratio with both sides divisible by {multiple}."
         )
     _, target_width, target_height = max(candidates)
+    return target_width, target_height
+
+
+def _center_crop_to_multiple(image, multiple):
+    if multiple is None:
+        return image
+    width, height = image.size
+    target_width, target_height = _aligned_crop_size(width, height, multiple)
     if target_width == width and target_height == height:
         return image
     left = (width - target_width) // 2
@@ -168,15 +174,34 @@ def _upscale_for_crop(image):
     )
 
 
-def _load_image(path, crop_multiple=None):
+def _fit_to_aligned_megapixels(image, size, multiple, target_area):
+    width, height = _aligned_crop_size(*size, multiple)
+    common_steps = math.gcd(width, height) // multiple
+    step_width, step_height = width // common_steps, height // common_steps
+    step_area = step_width * step_height
+    ideal_steps = math.sqrt(target_area / step_area)
+    lower_steps = max(1, math.floor(ideal_steps))
+    steps = min((lower_steps, lower_steps + 1), key=lambda n: abs(n * n * step_area - target_area))
+    return ImageOps.fit(image, (step_width * steps, step_height * steps), Image.Resampling.LANCZOS)
+
+
+def _load_image(path, crop_multiple=None, megapixels=None):
     with Image.open(path) as image:
         image = ImageOps.exif_transpose(image)
         if image.mode == "I":
             image = image.point(lambda i: i * (1 / 255))
         image = image.convert("RGB")
-        if crop_multiple is not None:
-            image = _upscale_for_crop(image)
-        image = _center_crop_to_multiple(image, crop_multiple)
+        if megapixels is not None:
+            width, height = image.size
+            target_area = megapixels * 1_000_000
+            scale = math.sqrt(target_area / (width * height))
+            size = (max(1, round(width * scale)), max(1, round(height * scale)))
+            if crop_multiple is not None:
+                image = _fit_to_aligned_megapixels(image, size, crop_multiple, target_area)
+            elif size != image.size:
+                image = image.resize(size, Image.Resampling.LANCZOS)
+        elif crop_multiple is not None:
+            image = _center_crop_to_multiple(_upscale_for_crop(image), crop_multiple)
         arr = np.asarray(image).astype(np.float32) / 255.0
     tensor = torch.from_numpy(arr)[None,]
     try:
@@ -256,34 +281,38 @@ class NO8DLoadImages:
                 "output_files": ("STRING", {"default": "[]", "multiline": False}),
                 "crop_multiple": (["none", "8", "16", "32", "64"], {"default": "none"}),
             },
+            "optional": {
+                "output_resolution": (list(_OUTPUT_RESOLUTIONS), {"default": "original"}),
+            },
         }
 
-    RETURN_TYPES = ("IMAGE",)
-    RETURN_NAMES = ("images",)
-    OUTPUT_IS_LIST = (True,)
+    RETURN_TYPES = ("IMAGE", "INT", "INT")
+    RETURN_NAMES = ("images", "width", "height")
+    OUTPUT_IS_LIST = (True, True, True)
     FUNCTION = "load"
     CATEGORY = "NO8D-control"
 
     @classmethod
-    def IS_CHANGED(cls, image_files="[]", output_files="[]", crop_multiple="none"):
+    def IS_CHANGED(cls, image_files="[]", output_files="[]", crop_multiple="none", output_resolution="original"):
         refs = _parse_image_refs(output_files)
         paths = [_ref_to_path(ref) for ref in refs]
         multiple = _normalize_crop_multiple(crop_multiple)
-        return _fingerprint(paths, f"{image_files}\n{output_files}\n{multiple}")
+        return _fingerprint(paths, f"{image_files}\n{output_files}\n{multiple}\n{output_resolution}")
 
-    def load(self, image_files="[]", output_files="[]", crop_multiple="none"):
+    def load(self, image_files="[]", output_files="[]", crop_multiple="none", output_resolution="original"):
         refs = _parse_image_refs(output_files)
         paths = [_ref_to_path(ref) for ref in refs]
         if not paths:
-            return ([],)
+            return ([], [], [])
 
         missing = [str(path) for path in paths if not path.is_file()]
         if missing:
             raise FileNotFoundError("NO8D-Load-images: image not found: " + missing[0])
 
         multiple = _normalize_crop_multiple(crop_multiple)
-        images = [_load_image(path, multiple) for path in paths]
-        return (images,)
+        megapixels = _OUTPUT_RESOLUTIONS[output_resolution]
+        images = [_load_image(path, multiple, megapixels) for path in paths]
+        return (images, [image.shape[2] for image in images], [image.shape[1] for image in images])
 
 
 if PromptServer is not None and web is not None:

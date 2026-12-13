@@ -42,6 +42,15 @@ python_embeded\python.exe -m pip install -r ComfyUI\custom_nodes\ComfyUI-NO8D-co
 
 导入和导出 XLSX 提示词库需要 `openpyxl`。请勿将它安装到与 ComfyUI 无关的系统 Python 环境中。
 
+自动抠像和分块处理使用可选依赖，仅在需要时用 ComfyUI 自己的 Python 安装：
+
+```bash
+python -m pip install -r requirements-cutout.txt
+python -m pip install -r requirements-tiled.txt
+```
+
+第一条安装抠像依赖，第二条安装分块处理所需的 OpenCV；不安装它们不影响其他节点加载。已有可用 OpenCV 的环境无须重复安装第二条。
+
 安装后重启 ComfyUI，并在浏览器中强制刷新页面。不需要额外构建前端。
 
 项目内置示例工作流：[examples/NO8D-controls-example.json](examples/NO8D-controls-example.json)。
@@ -60,7 +69,7 @@ Prompt Libraries 专属工作流：[examples/NO8D-Prompt-libraries.json](example
 
 ![NO8D-Prompt-libraries](docs/images/krea2-style-selector-node.png)
 
-- 初次启动时词库为空；`data/krea_style_libraries/` 提供 8 个可手动导入的 XLSX 词库。
+- 初次启动时词库为空；可手动导入自己的词库，插件不附带大型词库资源。
 - 支持 TXT、CSV、XLSX 和公开 Google Sheets 导入，以及搜索、收藏、历史、编辑和便携导出。
 - 支持单选、多选、全部输出和随机输出，提示词按词卡原文输出。
 - 支持鼠标及方向键、`PageUp`、`PageDown`、`Home`、`End` 快捷键。

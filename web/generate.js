@@ -2,7 +2,7 @@ import { app } from "../../scripts/app.js";
 import { prepareLegacyCanvas, legacyCanvasPosition, releaseLegacyCanvas } from "./no8d_canvas.js";
 import { api } from "../../scripts/api.js";
 import { shouldPassKeyToComfy } from "./no8d_comfy_events.js";
-import { no8dLocale, t } from "./no8d_i18n.js";
+import { no8dLocale, onLocaleChange, t } from "./no8d_i18n.js";
 import { refreshBypassElements, registerBypassElement, wrapBypassRefresh } from "./no8d_bypass.js";
 
 const NODE_NAME = "NO8DGenerate";
@@ -106,7 +106,7 @@ function hideToolbarWidgets(node) {
         widget.options.collapsed = true;
         widget.hidden = true;
         widget.serialize = true;
-        if (!autoControl && widget.name !== "seed") widget.type = "converted-widget";
+        if (!autoControl && widget.name !== "seed") widget.type = "hidden";
         widget.computeSize = () => [0, -4];
         widget.draw = () => {};
     }
@@ -1125,12 +1125,6 @@ class NO8DGenerateCanvasWidget {
     }
 
     computeLayoutSize() {
-        // Vue measures slots/DOM panels differently from the classic layout.
-        // An unbounded legacy flex height feeds that difference back into the
-        // node height on every draw. Keep this bridge row bounded in Vue mode.
-        if (globalThis.LiteGraph?.vueNodesMode) {
-            return { minWidth: 1, minHeight: 360, maxHeight: 360 };
-        }
         return {
             minWidth: 1,
             minHeight: 220,
@@ -3804,8 +3798,7 @@ app.registerExtension({
         installGenerateQueueFilter();
         activeLocale = no8dLocale();
         setTimeout(() => refreshAllGenerateLabels(true), 500);
-        window.addEventListener("storage", () => refreshAllGenerateLabels(true));
-        window.addEventListener("languagechange", () => refreshAllGenerateLabels(true));
+        onLocaleChange(() => refreshAllGenerateLabels(true));
         api.addEventListener("execution_start", () => setAllGenerateExecutionActive(true));
         for (const eventName of ["execution_success", "execution_error", "execution_interrupted"]) {
             api.addEventListener(eventName, () => setAllGenerateExecutionActive(false));

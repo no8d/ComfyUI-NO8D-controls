@@ -14,6 +14,14 @@ const BADGE_INSET = 8;
 const BADGE_GAP = 6;
 const FOOTER_HEIGHT = 32;
 
+// Store stable mode IDs in properties, not translated names or backend inputs.
+const compareModes = ["hold", "difference", "lr", "tb", "pairLR", "pairTB"];
+const modeNames = ["1 · B / Hold A", "2 · Difference", "3 · Left-right wipe", "4 · Top-bottom wipe", "5 · Side by side", "6 · Stacked"];
+const modeNamesZh = ["1 · 按住看 A", "2 · 差异高亮", "3 · 左右滑块", "4 · 上下滑块", "5 · 左右拼接", "6 · 上下拼接"];
+function currentMode(node) {
+    const mode = node?.properties?.no8d_ab_mode;
+    return compareModes.includes(mode) ? mode : "lr";
+}
 function refreshPreview(node) {
     app.graph?.setDirtyCanvas?.(true, true);
     node?._no8dCompareWidget?.triggerDraw?.();
@@ -91,6 +99,10 @@ function drawContainedImage(ctx, img, rect) {
     return fit;
 }
 
+function previewReady(img) {
+    return Boolean(img?.complete && img.naturalWidth);
+}
+
 function imageDimensionLabel(entry, side) {
     const width = Number(entry?.img?.naturalWidth) || 0;
     const height = Number(entry?.img?.naturalHeight) || 0;
@@ -164,17 +176,26 @@ function loadPreviewImage(node, slot, ref) {
     }
     const img = new Image();
     img.onload = () => {
-        const entry = node._no8dABImages?.[slot];
-        if (entry?.key !== key) return;
+        // A pending image can be reused by both slots; the originating slot
+        // can change before decoding finishes.
+        if (!Object.values(node._no8dABImages || {}).some((entry) => entry?.img === img)) return;
         syncNativeImageState(node);
         refreshPreview(node);
     };
     img.onerror = () => {
-        if (node._no8dABImages?.[slot]?.key === key) {
-            node._no8dABImages[slot] = null;
-            syncNativeImageState(node);
+        let changed = false;
+        for (const [name, entry] of Object.entries(node._no8dABImages || {})) {
+            if (entry?.img !== img) continue;
+            node._no8dABImages[name] = null;
+            changed = true;
         }
-        refreshPreview(node);
+        if (changed) {
+            // A saved temporary file may no longer exist after restarting.
+            // Permit a fresh event/cache restore instead of blocking on it.
+            node._no8dABLastOutput = null;
+            syncNativeImageState(node);
+            refreshPreview(node);
+        }
     };
     node._no8dABImages[slot] = { key, ref, img };
     img.src = makeViewUrl(ref);
@@ -199,7 +220,7 @@ function syncNativeImageState(node) {
     const slotOrder = node._no8dNativeImageSlot === "b" ? ["b", "a"] : ["a", "b"];
     const entries = slotOrder
         .map((slot) => images[slot])
-        .filter((entry) => entry?.img?.naturalWidth);
+        .filter((entry) => previewReady(entry?.img));
     node.imgs = entries.map((entry) => entry.img);
     node.images = entries.map((entry) => entry.ref);
     node.imageIndex = 0;
@@ -257,10 +278,55 @@ function applyListIndex(node, index) {
     else loadPreviewImage(node, "b", null);
 }
 
+function graphById(graph, id, seen = new Set()) {
+    if (!graph || seen.has(graph)) return null;
+    seen.add(graph);
+    if (String(graph.id) === id) return graph;
+    const indexed = graph.subgraphs?.get?.(id);
+    if (indexed) return indexed;
+    for (const node of graph.nodes || graph._nodes || []) {
+        const found = graphById(node?.subgraph, id, seen);
+        if (found) return found;
+    }
+    return null;
+}
+
+function decodedOutputId(value) {
+    try {
+        return decodeURIComponent(value);
+    } catch {
+        return null;
+    }
+}
+
 function nodeFromOutputId(id) {
-    let graph = app.rootGraph || app.graph;
+    const root = app.rootGraphOrUndefined || app.rootGraph || app.graph;
+    const key = String(id);
+    if (key.startsWith("~root:")) {
+        const localId = decodedOutputId(key.slice(6));
+        return localId != null ? root?.getNodeById?.(localId) : null;
+    }
+    if (key.startsWith("~subgraph:")) {
+        const encoded = key.slice(10);
+        const separator = encoded.indexOf(":");
+        if (separator < 1) return null;
+        const localId = decodedOutputId(encoded.slice(separator + 1));
+        return localId != null ? graphById(root, encoded.slice(0, separator))?.getNodeById?.(localId) : null;
+    }
+
+    // The current frontend caches results by graph UUID, not by its node's
+    // execution path. Keep compatibility with older path-keyed snapshots.
+    const direct = root?.getNodeById?.(key);
+    if (direct) return direct;
+    const first = key.indexOf(":");
+    if (first > 0) {
+        const graph = graphById(root, key.slice(0, first));
+        const localized = graph?.getNodeById?.(key.slice(first + 1));
+        if (localized) return localized;
+    }
+    let graph = root;
     let node;
-    for (const part of String(id).split(":")) {
+    for (const part of key.split(":")) {
         node = graph?.getNodeById?.(part);
         graph = node?.subgraph;
     }
@@ -285,14 +351,17 @@ function restorePreviewRefs(node) {
 function selectNativeImageAt(node, pos) {
     const widget = node?._no8dCompareWidget;
     const images = node?._no8dABImages || {};
-    const hasA = Boolean(images.a?.img?.naturalWidth);
-    const hasB = Boolean(images.b?.img?.naturalWidth);
+    const hasA = previewReady(images.a?.img);
+    const hasB = previewReady(images.b?.img);
     if (!widget || (!hasA && !hasB)) return;
 
     if (hasA && hasB) {
         const rect = widget.imageRect || widget.rect;
-        const splitX = rect[0] + rect[2] * (node._no8dSplit ?? 50) / 100;
-        node._no8dNativeImageSlot = pos[0] <= splitX ? "a" : "b";
+        const mode = currentMode(node);
+        const axis = mode === "tb" || mode === "pairTB" ? 1 : 0;
+        const split = mode.startsWith("pair") ? 50 : node._no8dSplit ?? 50;
+        node._no8dNativeImageSlot = mode === "hold" ? (widget.dragging ? "a" : "b")
+            : mode === "difference" ? "b" : pos[axis] <= rect[axis] + rect[axis+2] * split / 100 ? "a" : "b";
     } else {
         node._no8dNativeImageSlot = hasA ? "a" : "b";
     }
@@ -323,6 +392,12 @@ function receivePreviewRefs(node, message) {
     const aRefs = imageRefsFromMessage(message, "a_images");
     const bRefs = imageRefsFromMessage(message, "b_images");
     const total = Math.max(aRefs.length, bRefs.length);
+    if (!total) return;
+    const signature = JSON.stringify([aRefs.map(imageKey), bRefs.map(imageKey)]);
+    // The execution callback and the node-output refresh can report the
+    // same result twice. In single-input mode that would make A and B equal.
+    if (node._no8dABLastOutput === signature) return;
+    node._no8dABLastOutput = signature;
 
     if (total > 1) {
         node._no8dABRefLists = {
@@ -445,9 +520,16 @@ function startSplitDrag(node, event, pos) {
     if (canvasPanActive()) return false;
     const widget = node?._no8dCompareWidget;
     if (!widget || event?.button !== 0 || !pointInRect(pos, widget.rect) || !hasComparableImages(node)) return false;
+    const mode = currentMode(node);
+    if (!["lr","tb","hold"].includes(mode)) return false;
     node._no8dABDragging = true;
     widget.dragging = true;
-    updateNodeSplit(node, pos);
+    if (mode === "hold") {
+        widget.holdPointerId = event.pointerId;
+        for (const type of ["pointerup", "pointercancel", "blur"])
+            window.addEventListener?.(type, widget.releaseHold, true);
+        refreshPreview(node);
+    } else updateNodeSplit(node, pos);
     return true;
 }
 
@@ -459,8 +541,7 @@ function continueSplitDrag(node, event, pos) {
     const widget = node?._no8dCompareWidget;
     if (!widget) return false;
     if (!isPrimaryButtonDown(event)) {
-        node._no8dABDragging = false;
-        widget.dragging = false;
+        stopSplitDrag(node);
         return pointInRect(pos, widget.rect);
     }
     if (!node._no8dABDragging && !widget.dragging) return pointInRect(pos, widget.rect);
@@ -474,7 +555,12 @@ function stopSplitDrag(node) {
     const widget = node?._no8dCompareWidget;
     const wasDragging = Boolean(node?._no8dABDragging || widget?.dragging);
     if (node) node._no8dABDragging = false;
-    if (widget) widget.dragging = false;
+    if (widget) {
+        widget.dragging = false;
+        if (widget.releaseHold) for (const type of ["pointerup", "pointercancel", "blur"])
+            window.removeEventListener?.(type, widget.releaseHold, true);
+        if (wasDragging && currentMode(node) === "hold") refreshPreview(node);
+    }
     return wasDragging;
 }
 
@@ -486,59 +572,143 @@ class NO8DCompareWidget {
         this.value = "";
         this.node = node;
         this.dragging = false;
+        this.releaseHold = (e) => {
+            if (e.pointerId == null || this.holdPointerId == null || e.pointerId === this.holdPointerId)
+                stopSplitDrag(this.node);
+        };
         this.rect = [0, 0, MIN_WIDTH, MIN_HEIGHT];
         this.imageRect = null;
         this.forwardCanvasPan = (event) => forwardCanvasPan(event, this.node);
         this.resumeSplitDrag = (event) => resumeSplitDrag(event, this);
     }
 
-    computeSize(width) {
-        return [Math.max(MIN_WIDTH, width), MIN_HEIGHT];
-    }
-
     computeLayoutSize() {
-        return { minWidth: MIN_WIDTH, minHeight: MIN_HEIGHT, maxHeight: MIN_HEIGHT };
+        return { minWidth: MIN_WIDTH, minHeight: MIN_HEIGHT, maxHeight: 1000000 };
     }
 
     setSplitFromPos(pos) {
         const rect = this.imageRect || this.rect;
-        if (!rect?.[2]) return false;
-        this.node._no8dSplit = ((pos[0] - rect[0]) / rect[2]) * 100;
+        const mode = currentMode(this.node);
+        if (mode !== "lr" && mode !== "tb") return false;
+        const axis = mode === "tb" ? 1 : 0;
+        if (!rect?.[axis + 2]) return false;
+        this.node._no8dSplit = clamp(((pos[axis] - rect[axis]) / rect[axis+2]) * 100, 0, 100);
         refreshPreview(this.node);
         return true;
     }
 
-    drawComparison(ctx, baseRect, splitX, a, b, hasA, hasB) {
-        const imageLeft = baseRect[0];
-        const imageRight = baseRect[0] + baseRect[2];
-        const clippedSplitX = clamp(splitX, imageLeft, imageRight);
+    canExportComparison() {
+        const images = this.node._no8dABImages;
+        return previewReady(images?.a?.img) && previewReady(images?.b?.img);
+    }
 
-        if (hasB) {
-            ctx.save();
-            if (!hasA) {
-                ctx.beginPath();
-                ctx.rect(clippedSplitX, baseRect[1], imageRight - clippedSplitX, baseRect[3]);
-                ctx.clip();
+    compositePng() {
+        if (!this.canExportComparison()) return Promise.resolve(null);
+        const { a, b } = this.node._no8dABImages;
+        const mode = currentMode(this.node);
+        const preview = document.createElement("canvas");
+        if (!mode.startsWith("pair")) {
+            const reference = mode === "hold" && this.dragging ? a.img : b.img;
+            preview.width = reference.naturalWidth;
+            preview.height = reference.naturalHeight;
+            this.drawComparison(preview.getContext("2d"), [0, 0, preview.width, preview.height], a.img, b.img, true, true);
+        } else {
+            const horizontal = mode === "pairLR";
+            const sharedAxis = horizontal ? "naturalHeight" : "naturalWidth";
+            const joinAxis = horizontal ? "naturalWidth" : "naturalHeight";
+            const shared = Math.max(a.img[sharedAxis], b.img[sharedAxis]);
+            const lengthA = Math.max(1, Math.round(shared * a.img[joinAxis] / a.img[sharedAxis]));
+            const lengthB = Math.max(1, Math.round(shared * b.img[joinAxis] / b.img[sharedAxis]));
+            preview.width = horizontal ? lengthA + 1 + lengthB : shared;
+            preview.height = horizontal ? shared : lengthA + 1 + lengthB;
+            const ctx = preview.getContext("2d");
+            if (horizontal) {
+                ctx.drawImage(a.img, 0, 0, lengthA, shared);
+                ctx.drawImage(b.img, lengthA + 1, 0, lengthB, shared);
+            } else {
+                ctx.drawImage(a.img, 0, 0, shared, lengthA);
+                ctx.drawImage(b.img, 0, lengthA + 1, shared, lengthB);
             }
-            drawContainedImage(ctx, b, baseRect);
-            ctx.restore();
+            ctx.fillStyle = "#fff";
+            if (horizontal) ctx.fillRect(lengthA, 0, 1, shared);
+            else ctx.fillRect(0, lengthA, shared, 1);
         }
-        if (hasA && clippedSplitX > imageLeft) {
+        return new Promise(resolve => preview.toBlob(resolve, "image/png"));
+    }
+
+    async storeComposite(type) {
+        const blob = await this.compositePng();
+        if (!blob) return;
+        const form = new FormData();
+        form.append("image", blob, "NO8D-AB.png");
+        form.append("type", type);
+        if (type === "output") form.append("subfolder", "NO8D");
+        const response = await api.fetchApi("/upload/image", { method: "POST", body: form });
+        if (!response.ok) throw new Error(`Could not store A/B composite (HTTP ${response.status})`);
+        return response.json();
+    }
+
+    drawComparison(ctx, baseRect, a, b, hasA, hasB) {
+        const [x, y, w, h] = baseRect;
+        const mode = currentMode(this.node);
+        if (!hasA || !hasB || mode === "hold") {
+            drawContainedImage(ctx, !hasB || (hasA && this.dragging) ? a : b, baseRect);
+            return;
+        }
+        if (mode.startsWith("pair")) {
+            const lr = mode === "pairLR";
+            const width = Math.ceil(w * 2);
+            const height = Math.ceil(h * 2);
+            const canvas = this.pairCanvas ||= document.createElement("canvas");
+            if (canvas.width !== width || canvas.height !== height ||
+                this.pairMode !== mode || this.pairA !== a || this.pairB !== b) {
+                canvas.width = width;
+                canvas.height = height;
+                const pair = canvas.getContext("2d");
+                const halfWidth = lr ? width / 2 : width;
+                const halfHeight = lr ? height : height / 2;
+                drawContainedImage(pair, a, [0, 0, halfWidth, halfHeight]);
+                drawContainedImage(pair, b, [lr ? halfWidth : 0, lr ? 0 : halfHeight, halfWidth, halfHeight]);
+                pair.fillStyle = "#fff";
+                if (lr) pair.fillRect(halfWidth - 1, 0, 2, height);
+                else pair.fillRect(0, halfHeight - 1, width, 2);
+                this.pairMode = mode;
+                this.pairA = a;
+                this.pairB = b;
+            }
+            ctx.drawImage(canvas, x, y, w, h);
+            return;
+        }
+        drawContainedImage(ctx, b, baseRect);
+        if (mode === "difference") {
+            // Display-space RGB absolute difference, amplified for low-contrast changes.
             ctx.save();
-            ctx.beginPath();
-            ctx.rect(imageLeft, baseRect[1], clippedSplitX - imageLeft, baseRect[3]);
-            ctx.clip();
+            ctx.globalCompositeOperation = "difference";
             drawContainedImage(ctx, a, baseRect);
             ctx.restore();
+            ctx.save();
+            ctx.globalCompositeOperation = "color-dodge";
+            ctx.fillStyle = "rgb(192,192,192)";
+            ctx.fillRect(x,y,w,h);
+            ctx.restore();
+            return;
         }
-        if (splitX >= imageLeft && splitX <= imageRight) {
-            ctx.strokeStyle = "rgba(255,255,255,0.6)";
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.moveTo(splitX, baseRect[1]);
-            ctx.lineTo(splitX, baseRect[1] + baseRect[3]);
-            ctx.stroke();
-        }
+        const tb = mode === "tb";
+        const ratio = clamp((this.node._no8dSplit ?? 50)/100, 0, 1);
+        const splitX = x + w * ratio;
+        const splitY = y + h * ratio;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x,y,tb ? w : w*ratio,tb ? h*ratio : h);
+        ctx.clip();
+        drawContainedImage(ctx, a, baseRect);
+        ctx.restore();
+        ctx.strokeStyle = "rgba(255,255,255,0.6)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(tb ? x : splitX, tb ? splitY : y);
+        ctx.lineTo(tb ? x+w : splitX, tb ? splitY : y+h);
+        ctx.stroke();
     }
 
     nodePosFromEventPos(pos) {
@@ -614,8 +784,8 @@ class NO8DCompareWidget {
         const bEntry = images.b;
         const a = aEntry?.img;
         const b = bEntry?.img;
-        const hasA = Boolean(aEntry?.img?.naturalWidth);
-        const hasB = Boolean(bEntry?.img?.naturalWidth);
+        const hasA = previewReady(a);
+        const hasB = previewReady(b);
 
         if (!hasA && !hasB) {
             ctx.fillStyle = "#ddd";
@@ -630,10 +800,11 @@ class NO8DCompareWidget {
         const imageAreaHeight = Math.max(1, rect[3] - FOOTER_HEIGHT);
         const imageAreaRect = [rect[0], rect[1], rect[2], imageAreaHeight];
         const footerRect = [rect[0], rect[1] + imageAreaHeight, rect[2], FOOTER_HEIGHT];
-        const baseRect = fitRect(a || b, imageAreaRect) || imageAreaRect;
+        const mode = currentMode(node);
+        const reference = !hasB || (hasA && mode === "hold" && this.dragging) ? a : b;
+        const baseRect = mode.startsWith("pair") ? imageAreaRect : fitRect(reference, imageAreaRect) || imageAreaRect;
         this.imageRect = baseRect;
-        const splitX = baseRect[0] + baseRect[2] * (node._no8dSplit ?? 50) / 100;
-        this.drawComparison(ctx, baseRect, splitX, a, b, hasA, hasB);
+        this.drawComparison(ctx, baseRect, a, b, hasA, hasB);
         ctx.strokeStyle = "rgba(255,255,255,0.12)";
         ctx.beginPath();
         ctx.moveTo(footerRect[0], footerRect[1] + 0.5);
@@ -674,6 +845,22 @@ class NO8DCompareWidget {
 
 function installWidget(node) {
     if (node._no8dCompareWidget || typeof node.addCustomWidget !== "function") return;
+    const zh = /^zh/i.test(app.ui?.settings?.getSettingValue?.("Comfy.Locale") || globalThis.navigator?.language || "");
+    const names = zh ? modeNamesZh : modeNames;
+    if (node.addWidget) {
+        const combo = node.addWidget("combo", "no8d_compare_mode", names[2], value => {
+            const id = compareModes[names.indexOf(value)];
+            if (!id) return;
+            stopSplitDrag(node);
+            (node.properties ||= {}).no8d_ab_mode = id;
+            refreshPreview(node);
+        }, { values: names, serialize: false });
+        combo.label = zh ? "对比方式" : "Comparison mode";
+        combo.serialize = false;
+        Object.defineProperty(combo, "value", {configurable:true,
+            get: () => names[compareModes.indexOf(currentMode(node))],
+            set: value => { const id = compareModes[names.indexOf(value)]; if (id) (node.properties ||= {}).no8d_ab_mode = id; }});
+    }
     node._no8dSplit = node._no8dSplit ?? 50;
     node._no8dCompareWidget = node.addCustomWidget(new NO8DCompareWidget(node));
     node.size = node.size || [MIN_WIDTH, MIN_HEIGHT];
@@ -706,6 +893,7 @@ function removeLegacyDomWidgets(node) {
         node._no8dCompareEls = null;
     }
     if (!Array.isArray(node.widgets)) return;
+    if (!node.widgets.some((widget) => widget?.name === "no8d_compare_slider")) return;
     node.widgets = node.widgets.filter((widget) => {
         if (widget?.name !== "no8d_compare_slider") return true;
         widget.element?.remove?.();
@@ -730,7 +918,7 @@ function activateNode(node, restore = true) {
 function disposeNode(node) {
     if (!node) return;
     const widget = node._no8dCompareWidget;
-    if (widget) stopCanvasPanTracking(widget);
+    if (widget) { stopSplitDrag(node); stopCanvasPanTracking(widget); }
     widget?.renderCanvas?.removeEventListener("pointerdown", widget.forwardCanvasPan, true);
     widget?.renderCanvas?.removeEventListener("pointermove", widget.forwardCanvasPan, true);
     releaseLegacyCanvas(node._no8dCompareWidget);
@@ -778,7 +966,6 @@ app.registerExtension({
         nodeType.prototype.onResize = function () {
             removeLegacyDomWidgets(this);
             onResize?.apply(this, arguments);
-            activateNode(this);
             refreshPreview(this);
         };
         const onDrawBackground = nodeType.prototype.onDrawBackground;
@@ -816,7 +1003,25 @@ app.registerExtension({
         const getExtraMenuOptions = nodeType.prototype.getExtraMenuOptions;
         nodeType.prototype.getExtraMenuOptions = function (canvas, options) {
             if (isTargetNode(this)) selectNativeImageUnderPointer(this, canvas);
-            return getExtraMenuOptions?.apply(this, arguments);
+            const result = getExtraMenuOptions?.apply(this, arguments);
+            const widget = this._no8dCompareWidget;
+            if (widget?.canExportComparison()) {
+                const openImage = options?.find(option => option?.content === "Open Image" || option?.content === "打开图像");
+                if (openImage) openImage.callback = async () => {
+                    const image = await widget.storeComposite("temp");
+                    if (image) {
+                        const { name, subfolder, type } = image;
+                        window.open(makeViewUrl({ filename: name, subfolder, type }), "_blank", "noopener,noreferrer");
+                    }
+                };
+                const copyImage = options?.find(option => option?.content === "Copy Image" || option?.content === "复制图像");
+                if (copyImage) copyImage.callback = () => navigator.clipboard.write([
+                    new ClipboardItem({ "image/png": widget.compositePng() }),
+                ]);
+                const saveImage = options?.find(option => option?.content === "Save Image" || option?.content === "保存图像");
+                if (saveImage) saveImage.callback = () => widget.storeComposite("output");
+            }
+            return result;
         };
         const onExecuted = nodeType.prototype.onExecuted;
         nodeType.prototype.onExecuted = function (message) {

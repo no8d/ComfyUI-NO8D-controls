@@ -37,6 +37,15 @@ python_embeded\python.exe -m pip install -r ComfyUI\custom_nodes\ComfyUI-NO8D-co
 
 `openpyxl` is required for importing and exporting XLSX prompt libraries. Do not install it into an unrelated system Python environment.
 
+Cutout and tiled processing have optional dependencies. Install only the feature you need with ComfyUI's Python:
+
+```bash
+python -m pip install -r requirements-cutout.txt
+python -m pip install -r requirements-tiled.txt
+```
+
+The first command installs cutout support; the second installs OpenCV for tiled processing. Other nodes load without either package. Skip the second command if your environment already has working OpenCV.
+
 Restart ComfyUI and hard-refresh the browser page. No frontend build step is required.
 
 An example workflow is included at [examples/NO8D-controls-example.json](examples/NO8D-controls-example.json).
@@ -55,7 +64,7 @@ Browse, manage, and combine reusable prompt libraries visually.
 
 ![NO8D-Prompt-libraries](docs/images/krea2-style-selector-node.png)
 
-- Starts empty; eight optional XLSX libraries are bundled in `data/krea_style_libraries/` for manual import.
+- Starts empty; import your own libraries. Large library resources are not bundled with the plugin.
 - Imports TXT, CSV, XLSX, and public Google Sheets, with search, favorites, history, editing, and portable export.
 - Supports single, multiple, all, or random card output and preserves prompts exactly as stored.
 - Supports mouse navigation and `Arrow`, `PageUp`, `PageDown`, `Home`, and `End` shortcuts.
