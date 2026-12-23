@@ -623,6 +623,10 @@ function installGenerateQueueFilter() {
             const nodeId = String(node?.id ?? "");
             canonicalizeGenerateExecutionInputs(output[String(nodeId)]);
             if (!nodeId || generateAutoOutputEnabled(node) || manualOutputQueueNodes.has(nodeId)) continue;
+            // Publishing a later result must work even if an earlier
+            // generator also has automatic forwarding disabled.
+            if (manualOutputQueueNodes.size && collectGenerateDownstreamNodeIds(node)
+                .some((id) => manualOutputQueueNodes.has(id))) continue;
             for (const downstreamId of collectGenerateDownstreamNodeIds(node)) {
                 if (String(downstreamId) !== nodeId) delete output[String(downstreamId)];
             }
@@ -723,7 +727,18 @@ async function queuePublishedGenerateImage(node, filename) {
         manualOutputQueueNodes.delete(nodeId);
     }
     routePublishedImageAroundGenerate(prompt, nodeId, filename);
-    await app.api.queuePrompt(0, prompt, { partialExecutionTargets: downstreamNodeIds });
+    // Generate is an OUTPUT_NODE. An intermediate automatic generator
+    // must be pulled by the selected branch, never forced through a closed switch.
+    const targets = downstreamNodeIds.filter((id) => {
+        if (!prompt.output[id]) return false;
+        const next = node.graph?.getNodeById?.(id) || node.graph?.getNodeById?.(Number(id));
+        if (!isGenerateNode(next) || !generateAutoOutputEnabled(next)) return true;
+        return !collectGenerateDownstreamNodeIds(next).some(
+            (child) => String(child) !== String(id) && prompt.output[child],
+        );
+    });
+    if (!targets.length) throw new Error("No downstream output is available");
+    await app.api.queuePrompt(0, prompt, { partialExecutionTargets: targets });
     await runGenerateQueueHooks(downstreamNodeIds, "afterQueued");
 }
 
@@ -1112,7 +1127,10 @@ class NO8DGenerateCanvasWidget {
         this.activeEditorAction = null;
         this.flashAction = null;
         this.publishPending = false;
-        this.publishReady = false;
+        // Track completed results by object identity. Editing sources and
+        // transient sampler frames must never be mistaken for final images.
+        this.completedImages = new WeakSet();
+        this.loadingResult = null;
         this.executionActive = false;
         this.imageHistory = imageRefs(node?.properties?.no8d_generate_history)
             .slice(0, IMAGE_HISTORY_LIMIT)
@@ -1628,10 +1646,20 @@ class NO8DGenerateCanvasWidget {
         return this.value;
     }
 
+    canPublishCurrentImage() {
+        return !this.disposed && !this.executionActive && !this.publishPending
+            && !this.loadingResult && !generateAutoOutputEnabled(this.node)
+            && this.completedImages.has(this.image)
+            && Boolean(this.image?.naturalWidth && this.image?.naturalHeight)
+            && this.node.outputs?.some((output) => output.links?.length > 0);
+    }
+
     async publishCurrentImage() {
+        if (!this.canPublishCurrentImage()) return;
         const image = this.image;
-        if (!this.publishReady || this.publishPending
-            || !image?.naturalWidth || !image?.naturalHeight) return;
+        const isCurrent = () => !this.disposed && this.image === image
+            && !this.loadingResult && !this.executionActive
+            && !generateAutoOutputEnabled(this.node) && this.node.graph === app.graph;
         this.publishPending = true;
         setDirty();
         try {
@@ -1646,11 +1674,10 @@ class NO8DGenerateCanvasWidget {
                 blob,
                 "no8d_generate_output",
                 this.node?.id,
-                () => !this.disposed,
+                isCurrent,
             );
-            if (!filename || this.disposed) return;
+            if (!filename || !isCurrent()) return;
             await queuePublishedGenerateImage(this.node, filename);
-            this.publishReady = false;
             this.flashAction = "publish";
             setTimeout(() => {
                 if (this.flashAction === "publish") this.flashAction = null;
@@ -2090,11 +2117,7 @@ class NO8DGenerateCanvasWidget {
             publishWidth,
             height - 16,
         ];
-        const publishEnabled = interactionEnabled
-            && !generateAutoOutputEnabled(this.node)
-            && this.publishReady
-            && editingImageAvailable
-            && !this.publishPending;
+        const publishEnabled = this.canPublishCurrentImage();
         this.buttons.push({ action: "publish", rect: publishRect, enabled: publishEnabled });
         ctx.fillStyle = publishEnabled ? "#2563eb" : "#303030";
         fillRoundedRect(ctx, publishRect, 6);
@@ -2276,12 +2299,13 @@ class NO8DGenerateCanvasWidget {
             this.drawBrushCursor(ctx);
         }
         if (!this.image?.naturalWidth) {
-                ctx.fillStyle = "#aaa";
+            ctx.fillStyle = "#aaa";
             ctx.font = "12px sans-serif";
             ctx.textAlign = "left";
             ctx.textBaseline = "top";
             ctx.fillText(t("noImage"), previewRect[0] + 12, previewRect[1] + 12);
         }
+        drawLiveSamplerPreview(ctx, node, previewRect);
         this.buttons = [];
         this.drawToolbar(ctx);
         ctx.restore();
@@ -2691,7 +2715,6 @@ class NO8DGenerateCanvasWidget {
 
     async restoreHistoryImage(ref) {
         if (!ref?.filename) return;
-        this.publishReady = false;
         this.closeActiveEditor();
         this.clearInpaintMode();
         this.clearOutpaintMode();
@@ -3594,16 +3617,23 @@ class NO8DGenerateCanvasWidget {
         const previousPreview = this.previewImage;
         const previousSource = this.sourceImage;
         const previousSourcePreview = this.sourcePreviewImage;
-        const image = await loadImage(ref);
+        this.loadingResult = token;
+        let image;
+        try {
+            image = await loadImage(ref);
+        } finally {
+            if (this.loadingResult === token) this.loadingResult = null;
+            setDirty();
+        }
         if (this.disposed || token !== this.previewLoadToken) {
             releaseDecodedImage(image);
             return;
         }
         const preview = makePreviewCanvas(image);
+        this.completedImages.add(image);
         this.image = image;
         this.previewImage = preview;
         if (!keepEditingBase) {
-            this.publishReady = false;
             this.outpaintResultVisible = false;
             this.sourceImage = image;
             this.sourcePreviewImage = preview;
@@ -3614,7 +3644,6 @@ class NO8DGenerateCanvasWidget {
             this.imageTransform = null;
             this.fitImageTransformToCanvas();
         } else {
-            if (!options.fromHistory) this.publishReady = true;
             this.outpaintResultVisible = this.isOutpaintModeActive()
                 && image.naturalWidth === this.canvasWidth
                 && image.naturalHeight === this.canvasHeight;
@@ -3669,13 +3698,125 @@ function findGenerateNodeForPreviewEvent(detail) {
     return isGenerateNode(directNode) ? directNode : null;
 }
 
+
+// Temporary sampler frames never become editable images or workflow history.
+const no8dLiveFrames = new Map();
+let no8dLiveJob = null;
+
+function clearLiveFrame(node) {
+    const state = no8dLiveFrames.get(node);
+    if (!state) return;
+    no8dLiveFrames.delete(node);
+    state.bitmap?.close();
+    setDirty();
+}
+
+function resetLiveJob(id) {
+    for (const node of no8dLiveFrames.keys()) clearLiveFrame(node);
+    no8dLiveJob = id == null ? null : String(id);
+}
+
+function liveTarget(job, ...ids) {
+    if (no8dLiveJob === null || String(job) !== no8dLiveJob) return null;
+    for (const id of ids) {
+        if (id == null) continue;
+        const node = findNodeFromExecutionId(id);
+        if (!isGenerateNode(node)) continue;
+        const widget = node._no8dGenerateCanvas;
+        if (!widget || widget.disposed || node.properties?.no8d_live_preview === false) return null;
+        return node;
+    }
+    return null;
+}
+
+function liveState(node) {
+    if (!no8dLiveFrames.has(node)) {
+        no8dLiveFrames.set(node, { sequence: 0, bitmap: null, steps: new Map() });
+    }
+    return no8dLiveFrames.get(node);
+}
+
+function installLiveSamplerPreview() {
+    api.addEventListener("execution_start", ({ detail }) => resetLiveJob(detail?.prompt_id));
+    for (const name of ["execution_success", "execution_error", "execution_interrupted"]) {
+        api.addEventListener(name, ({ detail }) => {
+            if (detail?.prompt_id == null || String(detail.prompt_id) === no8dLiveJob) resetLiveJob(null);
+        });
+    }
+    api.addEventListener("progress", ({ detail: d }) => {
+        if (!(d?.max > 0) || !Number.isFinite(d.value)) return;
+        const node = liveTarget(d.prompt_id, d.node);
+        if (!node) return;
+        const state = liveState(node);
+        state.steps.set(String(d.node), [d.value, d.max]);
+        if (state.bitmap && state.source === String(d.node)) setDirty();
+    });
+    // This frontend also emits b_preview for the same blob. Only use the
+    // attributed event so two expanded KSamplers cannot share a frame.
+    api.addEventListener("b_preview_with_metadata", async ({ detail: d }) => {
+        if (!d?.blob || typeof createImageBitmap !== "function") return;
+        const target = () => liveTarget(d.jobId, d.parentNodeId, d.realNodeId, d.displayNodeId, d.nodeId);
+        const node = target();
+        if (!node) return;
+        const state = liveState(node);
+        const seq = ++state.sequence;
+        let bitmap;
+        try {
+            bitmap = await createImageBitmap(d.blob);
+        } catch (error) {
+            console.warn("[NO8D Generate] Cannot decode sampler preview", error);
+            return;
+        }
+        if (no8dLiveFrames.get(node) !== state || seq !== state.sequence || target() !== node) {
+            bitmap.close();
+            return;
+        }
+        state.bitmap?.close();
+        state.bitmap = bitmap;
+        state.source = String(d.nodeId);
+        setDirty();
+    });
+}
+
+function drawLiveSamplerPreview(ctx, node, rect) {
+    const state = no8dLiveFrames.get(node);
+    const frame = state?.bitmap;
+    if (!frame) return;
+    const [x, y, w, h] = rect;
+    const target = fitSizeRect(frame.width, frame.height, rect);
+    if (!target || w <= 0 || h <= 0) return;
+    ctx.save();
+    ctx.fillStyle = "#090b0e";
+    ctx.fillRect(x, y, w, h);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(frame, ...target.slice(0, 4));
+    const step = state.steps.get(state.source);
+    const ratio = step ? Math.max(0, Math.min(1, step[0] / step[1])) : 0;
+    ctx.fillStyle = "rgba(10,16,24,0.82)";
+    ctx.fillRect(x, y, w, 30);
+    ctx.font = "bold 14px sans-serif";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#74eed6";
+    ctx.fillText(t("liveSamplerPreview"), x + 12, y + 15);
+    if (step) {
+        ctx.textAlign = "right";
+        ctx.fillStyle = "#fff";
+        ctx.fillText(step[0] + " / " + step[1] + "   ·   " + Math.round(ratio * 100) + "%", x + w - 12, y + 15);
+        ctx.fillStyle = "#52dfbf";
+        ctx.fillRect(x, y + h - 4, w * ratio, 4);
+    }
+    ctx.restore();
+}
+
 async function applyGeneratePreview(node, message) {
     const widget = node?._no8dGenerateCanvas;
     if (!widget) return false;
     const refs = refsFromMessage(message);
     if (!refs.length) return false;
+    clearLiveFrame(node);
     const ref = refs[refs.length - 1];
-        const key = imageRefKey(ref);
+    const key = imageRefKey(ref);
     if (node._no8dGeneratePreviewLoad?.key === key) {
         await node._no8dGeneratePreviewLoad.promise;
         return true;
@@ -3747,8 +3888,27 @@ app.registerExtension({
                 console.error("[NO8D Generate] node preview load failed", error);
             });
         };
+        const originalLiveMenu = nodeType.prototype.getExtraMenuOptions;
+        nodeType.prototype.getExtraMenuOptions = function (_, options) {
+            const result = originalLiveMenu?.apply(this, arguments);
+            const enabled = this.properties?.no8d_live_preview !== false;
+            if (!Array.isArray(options)) return result;
+            options.unshift({
+                content: t(enabled ? "disableLivePreview" : "enableLivePreview"),
+                callback: () => {
+                    this.graph?.beforeChange?.();
+                    this.properties ??= {};
+                    this.properties.no8d_live_preview = !enabled;
+                    clearLiveFrame(this);
+                    this.graph?.afterChange?.();
+                    setDirty();
+                },
+            });
+            return result;
+        };
         const originalOnRemoved = nodeType.prototype.onRemoved;
         nodeType.prototype.onRemoved = function () {
+            clearLiveFrame(this);
             this._no8dGenerateCanvas?.dispose?.();
             this._no8dGenerateCanvas = null;
             originalOnRemoved?.apply(this, arguments);
@@ -3795,6 +3955,7 @@ app.registerExtension({
     },
 
     setup() {
+        installLiveSamplerPreview();
         installGenerateQueueFilter();
         activeLocale = no8dLocale();
         setTimeout(() => refreshAllGenerateLabels(true), 500);
