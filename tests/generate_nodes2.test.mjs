@@ -193,10 +193,11 @@ console.log("generate Nodes2.0 behavior tests passed");
     assert.ok(!widget.canPublishCurrentImage());
     base.properties.no8d_generate_auto_output = false;
 
+    let sink = "SaveImage";
     client.graphToPrompt = async () => ({ output: {
         1: { class_type: base.type }, 2: { class_type: refine.type, inputs: { image: ["1", 0] } },
         3: { class_type: "Switch", inputs: { on_false: ["1", 0], on_true: ["2", 0] } },
-        4: { class_type: "SaveImage", inputs: { images: ["3", 0] } },
+        4: { class_type: sink, inputs: { images: ["3", 0] } },
     } });
     let calls = 0;
     api.queuePrompt = (_, { output }, options) => {
@@ -210,15 +211,30 @@ console.log("generate Nodes2.0 behavior tests passed");
     };
     await h.queuePublishedGenerateImage(base, "selected.png");
     assert.equal(calls, 1);
+    sink = "LatePreview";
+    save.constructor = { nodeData: { name: sink, output_node: true } };
+    await h.queuePublishedGenerateImage(base, "selected.png");
+    assert.equal(calls, 2);
 
     // A non-output leaf cannot pull the automatic generator into execution.
     // An independent save branch must not make a missing refinement look successful.
     client.extension.beforeRegisterNodeDef(null, { name: "CustomPreview", output_node: true });
-    for (const [leaf, separateSave, expected] of [
+    client.extension.beforeRegisterNodeDef(null, { name: "CustomFilter", output_node: false });
+    const output = { output_node: true };
+    for (const [leaf, separateSave, expected, definition, instance] of [
         ["ImageScale", false, ["2", "3"]],
         ["ImageScale", true, ["2", "3", "4"]],
-        ["CustomPreview", false, ["3"]],
+        ["CustomPreview", false, ["3"], { output_node: false }],
+        ["CustomFilter", false, ["2", "3"], output],
+        ["LatePreview", false, ["3"], output],
+        ["InstancePreview", false, ["3"], undefined, output],
+        ["Unknown", false, ["2", "3"]],
+        ["Unknown", true, ["2", "3", "4"]],
+        ["Replaced", false, ["2", "3"], { name: "Other", output_node: true }],
+        ["Malformed", false, ["2", "3"], { output_node: "false" }],
     ]) {
+        select.constructor = { nodeData: definition };
+        select.nodeData = instance;
         base.outputs[0].links = separateSave ? [1, 2] : [1];
         graph.links[2].target_id = 4;
         select.outputs = [];
@@ -231,7 +247,7 @@ console.log("generate Nodes2.0 behavior tests passed");
         let targets;
         api.queuePrompt = (_, prompt, options) => { targets = options.partialExecutionTargets; };
         await h.queuePublishedGenerateImage(base, "selected.png");
-        assert.deepEqual(targets.sort(), expected);
+        assert.deepEqual(targets.sort(), expected, leaf);
     }
 
     h.installLiveSamplerPreview();

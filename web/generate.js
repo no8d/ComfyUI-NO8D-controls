@@ -6,7 +6,7 @@ import { no8dLocale, onLocaleChange, t } from "./no8d_i18n.js";
 import { refreshBypassElements, registerBypassElement, wrapBypassRefresh } from "./no8d_bypass.js";
 
 const NODE_NAME = "NO8DGenerate";
-const outputNodeTypes = new Set([NODE_NAME, "SaveImage", "PreviewImage"]);
+const outputNodeFlags = new Map();
 const CANVAS_TYPE = "NO8D_GENERATE_CANVAS";
 const NATIVE_PREVIEW_WIDGET = "$$canvas-image-preview";
 const MIN_WIDTH = 600;
@@ -709,6 +709,21 @@ function routePublishedImageAroundGenerate(prompt, nodeId, filename) {
     return loadNodeId;
 }
 
+function isPublishedOutput(graph, id, type) {
+    if (!type) return false;
+    if (outputNodeFlags.has(type)) return outputNodeFlags.get(type);
+
+    // Extensions can load after a type was registered. Only trust definitions
+    // matching the submitted type, since serialization can replace nodes.
+    const node = graph?.getNodeById?.(id) || graph?.getNodeById?.(Number(id));
+    for (const def of [node?.constructor?.nodeData, node?.nodeData]) {
+        if (def?.name && def.name !== type) continue;
+        if (typeof def?.output_node === "boolean") return def.output_node;
+    }
+    // Unknown transforms must not suppress the branch's only known output.
+    return type === NODE_NAME || type === "SaveImage" || type === "PreviewImage";
+}
+
 async function queuePublishedGenerateImage(node, filename) {
     if (typeof app.graphToPrompt !== "function" || typeof app.api?.queuePrompt !== "function") {
         throw new Error("ComfyUI queue API is unavailable");
@@ -735,7 +750,7 @@ async function queuePublishedGenerateImage(node, filename) {
         const next = node.graph?.getNodeById?.(id) || node.graph?.getNodeById?.(Number(id));
         if (!isGenerateNode(next) || !generateAutoOutputEnabled(next)) return true;
         return !collectGenerateDownstreamNodeIds(next).some(
-            (child) => String(child) !== String(id) && outputNodeTypes.has(prompt.output[child]?.class_type),
+            (child) => String(child) !== String(id) && isPublishedOutput(node.graph, child, prompt.output[child]?.class_type),
         );
     });
     if (!targets.length) throw new Error("No downstream output is available");
@@ -3840,7 +3855,9 @@ app.registerExtension({
     name: "NO8D.Generate",
 
     beforeRegisterNodeDef(nodeType, nodeData) {
-        if (nodeData?.output_node) outputNodeTypes.add(nodeData.name);
+        if (nodeData?.name && typeof nodeData.output_node === "boolean") {
+            outputNodeFlags.set(nodeData.name, nodeData.output_node);
+        }
         if (nodeData?.name !== NODE_NAME) return;
 
         // ComfyUI's default background hook creates its own IMAGE_PREVIEW
