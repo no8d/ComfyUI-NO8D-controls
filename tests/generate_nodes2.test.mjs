@@ -171,7 +171,7 @@ console.log("generate Nodes2.0 behavior tests passed");
         links: { 1: { target_id: 2 }, 2: { target_id: 3 }, 3: { target_id: 3 }, 4: { target_id: 4 } },
     };
     base.graph = refine.graph = graph;
-    const client = { api, graph, registerExtension() {} };
+    const client = { api, graph, registerExtension(ext) { this.extension = ext; } };
     const h = loadGenerateHelpers(client);
     const widget = Object.create(h.NO8DGenerateCanvasWidget.prototype);
     Object.assign(widget, { node: base, completedImages: new WeakSet() });
@@ -195,7 +195,8 @@ console.log("generate Nodes2.0 behavior tests passed");
 
     client.graphToPrompt = async () => ({ output: {
         1: { class_type: base.type }, 2: { class_type: refine.type, inputs: { image: ["1", 0] } },
-        3: { inputs: { on_false: ["1", 0], on_true: ["2", 0] } }, 4: { inputs: { images: ["3", 0] } },
+        3: { class_type: "Switch", inputs: { on_false: ["1", 0], on_true: ["2", 0] } },
+        4: { class_type: "SaveImage", inputs: { images: ["3", 0] } },
     } });
     let calls = 0;
     api.queuePrompt = (_, { output }, options) => {
@@ -209,6 +210,29 @@ console.log("generate Nodes2.0 behavior tests passed");
     };
     await h.queuePublishedGenerateImage(base, "selected.png");
     assert.equal(calls, 1);
+
+    // A non-output leaf cannot pull the automatic generator into execution.
+    // An independent save branch must not make a missing refinement look successful.
+    client.extension.beforeRegisterNodeDef(null, { name: "CustomPreview", output_node: true });
+    for (const [leaf, separateSave, expected] of [
+        ["ImageScale", false, ["2", "3"]],
+        ["ImageScale", true, ["2", "3", "4"]],
+        ["CustomPreview", false, ["3"]],
+    ]) {
+        base.outputs[0].links = separateSave ? [1, 2] : [1];
+        graph.links[2].target_id = 4;
+        select.outputs = [];
+        client.graphToPrompt = async () => ({ output: {
+            1: { class_type: base.type },
+            2: { class_type: refine.type, inputs: { image: ["1", 0] } },
+            3: { class_type: leaf, inputs: { image: ["2", 0] } },
+            ...(separateSave ? { 4: { class_type: "SaveImage", inputs: { images: ["1", 0] } } } : {}),
+        } });
+        let targets;
+        api.queuePrompt = (_, prompt, options) => { targets = options.partialExecutionTargets; };
+        await h.queuePublishedGenerateImage(base, "selected.png");
+        assert.deepEqual(targets.sort(), expected);
+    }
 
     h.installLiveSamplerPreview();
     const original = globalThis.createImageBitmap;

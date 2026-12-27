@@ -6,6 +6,7 @@ import { no8dLocale, onLocaleChange, t } from "./no8d_i18n.js";
 import { refreshBypassElements, registerBypassElement, wrapBypassRefresh } from "./no8d_bypass.js";
 
 const NODE_NAME = "NO8DGenerate";
+const outputNodeTypes = new Set([NODE_NAME, "SaveImage", "PreviewImage"]);
 const CANVAS_TYPE = "NO8D_GENERATE_CANVAS";
 const NATIVE_PREVIEW_WIDGET = "$$canvas-image-preview";
 const MIN_WIDTH = 600;
@@ -727,14 +728,14 @@ async function queuePublishedGenerateImage(node, filename) {
         manualOutputQueueNodes.delete(nodeId);
     }
     routePublishedImageAroundGenerate(prompt, nodeId, filename);
-    // Generate is an OUTPUT_NODE. An intermediate automatic generator
-    // must be pulled by the selected branch, never forced through a closed switch.
+    // Only a downstream OUTPUT_NODE can pull Generate through a selected branch.
+    // Keep Generate as a target if its branch ends in a transform such as ImageScale.
     const targets = downstreamNodeIds.filter((id) => {
         if (!prompt.output[id]) return false;
         const next = node.graph?.getNodeById?.(id) || node.graph?.getNodeById?.(Number(id));
         if (!isGenerateNode(next) || !generateAutoOutputEnabled(next)) return true;
         return !collectGenerateDownstreamNodeIds(next).some(
-            (child) => String(child) !== String(id) && prompt.output[child],
+            (child) => String(child) !== String(id) && outputNodeTypes.has(prompt.output[child]?.class_type),
         );
     });
     if (!targets.length) throw new Error("No downstream output is available");
@@ -3839,6 +3840,7 @@ app.registerExtension({
     name: "NO8D.Generate",
 
     beforeRegisterNodeDef(nodeType, nodeData) {
+        if (nodeData?.output_node) outputNodeTypes.add(nodeData.name);
         if (nodeData?.name !== NODE_NAME) return;
 
         // ComfyUI's default background hook creates its own IMAGE_PREVIEW
