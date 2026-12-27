@@ -258,7 +258,7 @@ function saveConfig(config) {
     });
 }
 
-function makeModal(titleText, width = "900px") {
+function makeModal(anchor, titleText, width = "900px") {
     const overlay = document.createElement("div");
     overlay.style.cssText = "position:fixed; inset:0; z-index:10000; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,0.55);";
     const dialog = document.createElement("div");
@@ -279,13 +279,15 @@ function makeModal(titleText, width = "900px") {
     footer.style.cssText = "display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:12px 18px; border-top:1px solid var(--border-color,#444);";
     dialog.append(header, body, footer);
     overlay.appendChild(dialog);
-    document.body.appendChild(overlay);
+    // Keep the nested manager inside the settings pointer and focus boundary.
+    const host = anchor.closest('dialog[open], [role="dialog"]') || document.body;
+    host.appendChild(overlay);
     close.onclick = () => overlay.remove();
     return { overlay, body, footer };
 }
 
-function showRuleManager(initialConfig, onSaved) {
-    const { overlay, body, footer } = makeModal(t("promptRuleManagerTitle"), "900px");
+function showRuleManager(anchor, initialConfig, onSaved) {
+    const { overlay, body, footer } = makeModal(anchor, t("promptRuleManagerTitle"), "900px");
     body.style.cssText = "display:grid; grid-template-columns:260px 1fr; min-height:520px; overflow:hidden;";
     const config = cloneConfig(initialConfig);
     config.prompt_rules = config.prompt_rules || {};
@@ -465,8 +467,8 @@ function preferredVisionModel(textModel, options) {
     return selected;
 }
 
-function showApiManager(initialConfig, onSaved) {
-    const { overlay, body, footer } = makeModal(t("promptApiManagerTitle"), "1040px");
+function showApiManager(anchor, initialConfig, onSaved) {
+    const { overlay, body, footer } = makeModal(anchor, t("promptApiManagerTitle"), "1040px");
     body.style.cssText = "display:grid; grid-template-columns:240px 1fr; min-height:520px; overflow:hidden;";
     const sidebar = document.createElement("div");
     sidebar.style.cssText = "display:flex; flex-direction:column; gap:8px; padding:14px; border-right:1px solid var(--border-color,#444); overflow:auto;";
@@ -758,7 +760,7 @@ function makeSettingsPanel() {
         const serviceSelect = select(serviceOptions.length ? serviceOptions : [{ value: "", label: t("noApiService") }], config.current_service);
         const apiManager = button(t("apiManager"), true);
 
-        ruleManager.onclick = () => showRuleManager(config, (next) => {
+        ruleManager.onclick = () => showRuleManager(root, config, (next) => {
             state.config = cloneConfig(next);
             render();
         });
@@ -771,7 +773,7 @@ function makeSettingsPanel() {
                 toast("error", t("saveFailed"), error.message);
             }
         };
-        apiManager.onclick = () => showApiManager(config, (next) => {
+        apiManager.onclick = () => showApiManager(root, config, (next) => {
             state.config = cloneConfig(next);
             render();
         });
