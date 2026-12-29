@@ -11,7 +11,7 @@ const canvasSource = fs.readFileSync(path.join(root, "web", "no8d_canvas.js"), "
     .replace(/^import .*?;\r?\n/gm, "").replace(/^export /gm, "");
 
 function loadGenerateHelpers(app) {
-    const api = { apiURL: (value) => value };
+    const api = app.api ?? { apiURL: (value) => value };
     const registerBypassElement = () => {};
     const factory = new Function(
         "app",
@@ -23,7 +23,10 @@ function loadGenerateHelpers(app) {
         "registerBypassElement",
         "wrapBypassRefresh",
         "requestAnimationFrame",
-        `${canvasSource}\n${source}\nreturn { applyGeneratePreview, NO8DGenerateCanvasWidget, hideToolbarWidgets, setCursorDirty, setDirty };`,
+        `${canvasSource}\n${source}\nreturn {
+            applyGeneratePreview, NO8DGenerateCanvasWidget, hideToolbarWidgets, setCursorDirty, setDirty,
+            installLiveSamplerPreview, no8dLiveFrames, queuePublishedGenerateImage,
+        };`,
     );
     return factory(
         app,
@@ -150,3 +153,127 @@ hoverWidget.dispose();
 assert.equal(vueCanvas.hasListener("pointermove"), false, "disposing removes the Nodes2.0 hover listener");
 
 console.log("generate Nodes2.0 behavior tests passed");
+
+{
+    const listeners = new Map();
+    const api = { addEventListener: (name, handler) => listeners.set(name, handler) };
+    const emit = (name, detail) => listeners.get(name)({ detail });
+    const base = {
+        id: 1, type: "NO8DGenerate", properties: { no8d_generate_auto_output: false },
+        outputs: [{ links: [1, 2] }], _no8dGenerateCanvas: {},
+    };
+    const refine = { id: 2, type: "NO8DGenerate", outputs: [{ links: [3] }], _no8dGenerateCanvas: {} };
+    const select = { id: 3, outputs: [{ links: [4] }] };
+    const save = { id: 4 };
+    const graph = {
+        _nodes: [base, refine, select, save],
+        getNodeById(id) { return this._nodes.find((item) => item.id === Number(id)); },
+        links: { 1: { target_id: 2 }, 2: { target_id: 3 }, 3: { target_id: 3 }, 4: { target_id: 4 } },
+    };
+    base.graph = refine.graph = graph;
+    const client = { api, graph, registerExtension(ext) { this.extension = ext; } };
+    const h = loadGenerateHelpers(client);
+    const widget = Object.create(h.NO8DGenerateCanvasWidget.prototype);
+    Object.assign(widget, { node: base, completedImages: new WeakSet() });
+    const history = { naturalWidth: 64, naturalHeight: 64 };
+    widget.image = history;
+    assert.ok(!widget.canPublishCurrentImage(), "unconfirmed editor source");
+    widget.completedImages.add(history);
+    assert.ok(widget.canPublishCurrentImage(), "completed image without a mask");
+    widget.image = { naturalWidth: 32, naturalHeight: 32 };
+    assert.ok(!widget.canPublishCurrentImage());
+    widget.image = history;
+    assert.ok(widget.canPublishCurrentImage(), "return to a completed image");
+    for (const key of ["publishPending", "executionActive", "loadingResult", "disposed"]) {
+        widget[key] = true;
+        assert.ok(!widget.canPublishCurrentImage(), key);
+        widget[key] = false;
+    }
+    base.properties.no8d_generate_auto_output = true;
+    assert.ok(!widget.canPublishCurrentImage());
+    base.properties.no8d_generate_auto_output = false;
+
+    let sink = "SaveImage";
+    client.graphToPrompt = async () => ({ output: {
+        1: { class_type: base.type }, 2: { class_type: refine.type, inputs: { image: ["1", 0] } },
+        3: { class_type: "Switch", inputs: { on_false: ["1", 0], on_true: ["2", 0] } },
+        4: { class_type: sink, inputs: { images: ["3", 0] } },
+    } });
+    let calls = 0;
+    api.queuePrompt = (_, { output }, options) => {
+        calls++;
+        assert.deepEqual(options.partialExecutionTargets, ["3", "4"]);
+        const [load] = output[3].inputs.on_false;
+        assert.equal(output[load].class_type, "LoadImage");
+        assert.equal(output[load].inputs.image, "selected.png");
+        assert.deepEqual(output[2].inputs.image, [load, 0]);
+        assert.deepEqual(output[3].inputs.on_true, ["2", 0]);
+    };
+    await h.queuePublishedGenerateImage(base, "selected.png");
+    assert.equal(calls, 1);
+    sink = "LatePreview";
+    save.constructor = { nodeData: { name: sink, output_node: true } };
+    await h.queuePublishedGenerateImage(base, "selected.png");
+    assert.equal(calls, 2);
+
+    // A non-output leaf cannot pull the automatic generator into execution.
+    // An independent save branch must not make a missing refinement look successful.
+    client.extension.beforeRegisterNodeDef(null, { name: "CustomPreview", output_node: true });
+    client.extension.beforeRegisterNodeDef(null, { name: "CustomFilter", output_node: false });
+    const output = { output_node: true };
+    for (const [leaf, separateSave, expected, definition, instance] of [
+        ["ImageScale", false, ["2", "3"]],
+        ["ImageScale", true, ["2", "3", "4"]],
+        ["CustomPreview", false, ["3"], { output_node: false }],
+        ["CustomFilter", false, ["2", "3"], output],
+        ["LatePreview", false, ["3"], output],
+        ["InstancePreview", false, ["3"], undefined, output],
+        ["Unknown", false, ["2", "3"]],
+        ["Unknown", true, ["2", "3", "4"]],
+        ["Replaced", false, ["2", "3"], { name: "Other", output_node: true }],
+        ["Malformed", false, ["2", "3"], { output_node: "false" }],
+    ]) {
+        select.constructor = { nodeData: definition };
+        select.nodeData = instance;
+        base.outputs[0].links = separateSave ? [1, 2] : [1];
+        graph.links[2].target_id = 4;
+        select.outputs = [];
+        client.graphToPrompt = async () => ({ output: {
+            1: { class_type: base.type },
+            2: { class_type: refine.type, inputs: { image: ["1", 0] } },
+            3: { class_type: leaf, inputs: { image: ["2", 0] } },
+            ...(separateSave ? { 4: { class_type: "SaveImage", inputs: { images: ["1", 0] } } } : {}),
+        } });
+        let targets;
+        api.queuePrompt = (_, prompt, options) => { targets = options.partialExecutionTargets; };
+        await h.queuePublishedGenerateImage(base, "selected.png");
+        assert.deepEqual(targets.sort(), expected, leaf);
+    }
+
+    h.installLiveSamplerPreview();
+    const original = globalThis.createImageBitmap;
+    try {
+        const pending = [];
+        globalThis.createImageBitmap = () => new Promise((resolve) => pending.push(resolve));
+        const frame = { jobId: "active", nodeId: "1.0.0.1", blob: {} };
+        emit("execution_start", { prompt_id: "active" });
+        await emit("b_preview_with_metadata", { ...frame, jobId: "old" });
+        assert.equal(pending.length, 0);
+        const first = emit("b_preview_with_metadata", frame);
+        const second = emit("b_preview_with_metadata", frame);
+        const closed = [];
+        const bitmap = { close: () => closed.push("current") };
+        pending[1](bitmap);
+        await second;
+        pending[0]({ close: () => closed.push("stale") });
+        await first;
+        assert.equal(h.no8dLiveFrames.get(base).bitmap, bitmap);
+        assert.ok(!h.no8dLiveFrames.has(refine));
+        emit("execution_interrupted", { prompt_id: "active" });
+        assert.equal(h.no8dLiveFrames.size, 0);
+        assert.deepEqual(closed, ["stale", "current"]);
+    } finally {
+        if (original === undefined) delete globalThis.createImageBitmap;
+        else globalThis.createImageBitmap = original;
+    }
+}

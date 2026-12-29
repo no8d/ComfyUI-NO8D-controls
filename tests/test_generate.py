@@ -1830,16 +1830,12 @@ class GenerateExpansionTests(unittest.TestCase):
             source,
         )
         self.assertIn('this.buttons.push({ action: "publish"', source)
-        self.assertIn("this.publishReady = false;", source)
-        self.assertIn("if (!options.fromHistory) this.publishReady = true;", source)
+        self.assertIn("this.completedImages.add(image);", source)
         self.assertIn("this.disableAutoOutputForEditing();", source)
-        self.assertIn(
-            "const publishEnabled = interactionEnabled\n"
-            "            && !generateAutoOutputEnabled(this.node)\n"
-            "            && this.publishReady\n"
-            "            && editingImageAvailable",
-            source,
-        )
+        self.assertIn("const publishEnabled = this.canPublishCurrentImage();", source)
+        self.assertIn("if (!this.canPublishCurrentImage()) return;", source)
+        self.assertIn("this.completedImages.has(this.image)", source)
+        self.assertIn("!generateAutoOutputEnabled(this.node)", source)
         self.assertIn('ctx.fillStyle = publishEnabled ? "#2563eb" : "#303030";', source)
         self.assertIn('`${this.canvasWidth} × ${this.canvasHeight}  ⇥`', source)
         self.assertIn("async publishCurrentImage()", source)
@@ -1856,7 +1852,7 @@ class GenerateExpansionTests(unittest.TestCase):
         )
         self.assertNotIn("state.manual_output_file = filename;", source)
         self.assertNotIn("state.manual_output_seq = Date.now();", source)
-        self.assertIn("partialExecutionTargets: downstreamNodeIds", source)
+        self.assertIn("partialExecutionTargets: targets", source)
 
     def test_default_mask_color_is_cyan(self):
         source = (
